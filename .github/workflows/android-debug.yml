@@ -14,7 +14,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          CMDLINE_BIN=$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -name "sdkmanager" | head -n 1)
+          yes | "$CMDLINE_BIN" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$CMDLINE_BIN" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
       - name: Setup Gradle Wrapper if missing
         run: |
           if [ ! -f ./gradlew ]; then
@@ -22,7 +27,7 @@ jobs:
           fi
           chmod +x ./gradlew
       - name: Build Debug APK
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
