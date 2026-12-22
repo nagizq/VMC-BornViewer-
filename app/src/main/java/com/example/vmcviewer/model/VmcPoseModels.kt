@@ -1,5 +1,16 @@
 package com.example.vmcviewer.model
 
+private fun copySignCompat(magnitude: Float, sign: Float): Float {
+    val mag = kotlin.math.abs(magnitude)
+    return if (sign < 0f || sign.toBits() < 0) -mag else mag
+}
+
+private fun copySignCompat(magnitude: Double, sign: Double): Double {
+    val mag = kotlin.math.abs(magnitude)
+    return if (sign < 0.0 || sign.toBits() < 0L) -mag else mag
+}
+
+
 import kotlin.math.asin
 import kotlin.math.atan2
 
@@ -13,7 +24,7 @@ data class Quat(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f, val w: 
 
         val sinp = 2f * (w * y - z * x)
         val pitch = if (kotlin.math.abs(sinp) >= 1f) {
-            kotlin.math.copySign(Math.PI.toFloat() / 2f, sinp)
+            kotlin.math.copySignCompat(Math.PI.toFloat() / 2f, sinp)
         } else {
             asin(sinp)
         }
