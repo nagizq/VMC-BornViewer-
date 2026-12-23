@@ -1,0 +1,30 @@
+[1mdiff --git a/app/src/main/java/com/example/vmcviewer/model/VmcPoseModels.kt b/app/src/main/java/com/example/vmcviewer/model/VmcPoseModels.kt[m
+[1mindex 81d1627..e0bd98e 100644[m
+[1m--- a/app/src/main/java/com/example/vmcviewer/model/VmcPoseModels.kt[m
+[1m+++ b/app/src/main/java/com/example/vmcviewer/model/VmcPoseModels.kt[m
+[36m@@ -1,5 +1,16 @@[m
+ package com.example.vmcviewer.model[m
+ [m
+[32m+[m[32mprivate fun copySignCompat(magnitude: Float, sign: Float): Float {[m
+[32m+[m[32m    val mag = kotlin.math.abs(magnitude)[m
+[32m+[m[32m    return if (sign < 0f || sign.toBits() < 0) -mag else mag[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mprivate fun copySignCompat(magnitude: Double, sign: Double): Double {[m
+[32m+[m[32m    val mag = kotlin.math.abs(magnitude)[m
+[32m+[m[32m    return if (sign < 0.0 || sign.toBits() < 0L) -mag else mag[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m
+ import kotlin.math.asin[m
+ import kotlin.math.atan2[m
+ [m
+[36m@@ -13,7 +24,7 @@[m [mdata class Quat(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f, val w:[m
+ [m
+         val sinp = 2f * (w * y - z * x)[m
+         val pitch = if (kotlin.math.abs(sinp) >= 1f) {[m
+[31m-            kotlin.math.copySign(Math.PI.toFloat() / 2f, sinp)[m
+[32m+[m[32m            kotlin.math.copySignCompat(Math.PI.toFloat() / 2f, sinp)[m
+         } else {[m
+             asin(sinp)[m
+         }[m

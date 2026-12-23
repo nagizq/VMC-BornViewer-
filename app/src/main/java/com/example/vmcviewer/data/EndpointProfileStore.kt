@@ -1,0 +1,122 @@
+package com.example.vmcviewer.data
+
+import android.content.Context
+import com.example.vmcviewer.model.EndpointProfile
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+class EndpointProfileStore(context: Context) {
+    private val prefs = context.getSharedPreferences("vmc_viewer_profiles", Context.MODE_PRIVATE)
+
+    fun loadProfiles(): List<EndpointProfile> {
+        val raw = prefs.getString(KEY_PROFILES, null)
+        if (raw.isNullOrBlank()) {
+            val initial = defaultSeedProfiles()
+            saveProfiles(initial)
+            return initial
+        }
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val port = obj.optInt("port", -1)
+                    if (port !in 1024..65535) continue
+                    add(
+                        EndpointProfile(
+                            id = obj.optString("id", UUID.randomUUID().toString()),
+                            label = obj.optString("label", "Profile ${i + 1}"),
+                            hostIp = obj.optString("hostIp", "0.0.0.0"),
+                            port = port,
+                            protocol = obj.optString("protocol", "VMC_OSC_UDP"),
+                            note = obj.optString("note", "")
+                        )
+                    )
+                }
+            }.ifEmpty { defaultSeedProfiles() }
+        }.getOrElse { defaultSeedProfiles() }
+    }
+
+    fun saveProfiles(profiles: List<EndpointProfile>) {
+        val arr = JSONArray()
+        profiles.forEach { p ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", p.id)
+                    put("label", p.label)
+                    put("hostIp", p.hostIp)
+                    put("port", p.port)
+                    put("protocol", p.protocol)
+                    put("note", p.note)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_PROFILES, arr.toString()).apply()
+    }
+
+    fun upsertProfile(
+        current: List<EndpointProfile>,
+        label: String,
+        hostIp: String,
+        port: Int,
+        note: String = ""
+    ): List<EndpointProfile> {
+        val cleanLabel = label.trim().ifEmpty { "UDP $port" }
+        val cleanIp = hostIp.trim().ifEmpty { "0.0.0.0" }
+        val existingIdx = current.indexOfFirst { it.label.equals(cleanLabel, ignoreCase = true) }
+        val updated = if (existingIdx >= 0) {
+            current.toMutableList().apply {
+                this[existingIdx] = this[existingIdx].copy(
+                    hostIp = cleanIp,
+                    port = port,
+                    note = note.ifEmpty { this[existingIdx].note }
+                )
+            }
+        } else {
+            current + EndpointProfile(
+                id = UUID.randomUUID().toString(),
+                label = cleanLabel,
+                hostIp = cleanIp,
+                port = port,
+                note = note
+            )
+        }
+        saveProfiles(updated)
+        return updated
+    }
+
+    fun removeProfile(current: List<EndpointProfile>, id: String): List<EndpointProfile> {
+        val updated = current.filterNot { it.id == id }
+        saveProfiles(updated)
+        return updated
+    }
+
+    fun loadActiveProfileId(): String? = prefs.getString(KEY_ACTIVE_ID, null)
+
+    fun saveActiveProfileId(id: String) {
+        prefs.edit().putString(KEY_ACTIVE_ID, id).apply()
+    }
+
+    private fun defaultSeedProfiles(): List<EndpointProfile> = listOf(
+        EndpointProfile(
+            id = "seed-vmc-default",
+            label = "VMC 既定",
+            hostIp = "0.0.0.0",
+            port = 39539,
+            note = "NagiVMC-Studio 受信"
+        ),
+        EndpointProfile(
+            id = "seed-loopback",
+            label = "Loopback",
+            hostIp = "127.0.0.1",
+            port = 39540,
+            note = "ローカル検証用"
+        )
+    )
+
+    companion object {
+        private const val KEY_PROFILES = "profiles_json"
+        private const val KEY_ACTIVE_ID = "active_profile_id"
+    }
+}

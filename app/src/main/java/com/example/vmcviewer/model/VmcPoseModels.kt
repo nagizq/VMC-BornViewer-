@@ -3,16 +3,6 @@ package com.example.vmcviewer.model
 import kotlin.math.asin
 import kotlin.math.atan2
 
-private fun copySignCompat(magnitude: Float, sign: Float): Float {
-    val mag = kotlin.math.abs(magnitude)
-    return if (sign < 0f || sign.toBits() < 0) -mag else mag
-}
-
-private fun copySignCompat(magnitude: Double, sign: Double): Double {
-    val mag = kotlin.math.abs(magnitude)
-    return if (sign < 0.0 || sign.toBits() < 0L) -mag else mag
-}
-
 data class Vec3(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f)
 
 data class Quat(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f, val w: Float = 1f) {
@@ -23,7 +13,7 @@ data class Quat(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f, val w: 
 
         val sinp = 2f * (w * y - z * x)
         val pitch = if (kotlin.math.abs(sinp) >= 1f) {
-            copySignCompat(Math.PI.toFloat() / 2f, sinp)
+            kotlin.math.copySign(Math.PI.toFloat() / 2f, sinp)
         } else {
             asin(sinp)
         }
@@ -56,4 +46,16 @@ data class PacketLog(
     val boneName: String = "-",
     val summary: String = "待機中",
     val timestampMs: Long = 0L
+)
+
+/**
+ * 将来の受信側プロファイル（プロトコル種別・カメラ/音声メモ等）へ拡張しやすいプリセットモデル
+ */
+data class EndpointProfile(
+    val id: String,
+    val label: String,
+    val hostIp: String,
+    val port: Int,
+    val protocol: String = "VMC_OSC_UDP",
+    val note: String = ""
 )

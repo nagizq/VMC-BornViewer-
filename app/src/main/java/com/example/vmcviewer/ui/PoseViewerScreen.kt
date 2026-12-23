@@ -2,6 +2,7 @@ package com.example.vmcviewer.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -11,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.example.vmcviewer.model.*
 import kotlin.math.cos
@@ -18,7 +20,13 @@ import kotlin.math.sin
 
 @Composable
 fun PoseViewerScreen(
+    profiles: List<EndpointProfile>,
+    activeProfileId: String?,
     listenPort: Int,
+    hostIp: String,
+    onSelectProfile: (EndpointProfile) -> Unit,
+    onSaveProfile: (label: String, hostIp: String, port: Int) -> Unit,
+    onDeleteProfile: (String) -> Unit,
     onPortChange: (Int) -> Unit,
     packetRateHz: Float,
     lastLog: PacketLog,
@@ -28,6 +36,20 @@ fun PoseViewerScreen(
     onResetPose: () -> Unit
 ) {
     var portInput by remember(listenPort) { mutableStateOf(listenPort.toString()) }
+    var ipInput by remember(hostIp) { mutableStateOf(hostIp) }
+    var labelInput by remember { mutableStateOf("") }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = Color.White,
+        unfocusedTextColor = Color.White,
+        focusedContainerColor = Color(0xFF10151D),
+        unfocusedContainerColor = Color(0xFF10151D),
+        focusedBorderColor = Color(0xFF8BE9FD),
+        unfocusedBorderColor = Color(0xFF64748B),
+        focusedLabelColor = Color(0xFF8BE9FD),
+        unfocusedLabelColor = Color(0xFFCBD5E1),
+        cursorColor = Color(0xFF8BE9FD)
+    )
 
     Column(
         modifier = Modifier
@@ -40,15 +62,29 @@ fun PoseViewerScreen(
         Text("VMC Pose Viewer (Debug)", color = Color.White, style = MaterialTheme.typography.titleLarge)
 
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2029))) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = ipInput,
+                        onValueChange = { ipInput = it },
+                        label = { Text("Source/Bind IP") },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White),
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1.4f)
+                    )
                     OutlinedTextField(
                         value = portInput,
                         onValueChange = { portInput = it.filter { ch -> ch.isDigit() } },
                         label = { Text("UDP Port") },
                         singleLine = true,
+                        textStyle = TextStyle(color = Color.White),
+                        colors = fieldColors,
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         portInput.toIntOrNull()?.let { if (it in 1024..65535) onPortChange(it) }
                     }) {
@@ -58,6 +94,59 @@ fun PoseViewerScreen(
                         Text("リセット")
                     }
                 }
+
+                // プリセット一覧（保存済みプロファイルを横スクロール選択）
+                Text("Endpoint Presets", color = Color(0xFFE2E8F0), style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    profiles.forEach { profile ->
+                        val selected = profile.id == activeProfileId
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectProfile(profile) },
+                            label = { Text("${profile.label} :${profile.port}") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = Color(0xFF10151D),
+                                labelColor = Color(0xFFE2E8F0),
+                                selectedContainerColor = Color(0xFF2563EB),
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
+                }
+
+                // プリセット追加・更新
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = labelInput,
+                        onValueChange = { labelInput = it },
+                        label = { Text("プリセット名") },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White),
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = {
+                        val parsedPort = portInput.toIntOrNull()
+                        if (parsedPort != null && parsedPort in 1024..65535) {
+                            onSaveProfile(labelInput, ipInput, parsedPort)
+                            labelInput = ""
+                        }
+                    }) {
+                        Text("保存")
+                    }
+                }
+
+                profiles.firstOrNull { it.id == activeProfileId }?.let { active ->
+                    if (!active.id.startsWith("seed-")) {
+                        TextButton(onClick = { onDeleteProfile(active.id) }) {
+                            Text("選択中プリセットを削除", color = Color(0xFFF87171))
+                        }
+                    }
+                }
+
                 Text("Rate: %.1f pkt/s | Last: ${lastLog.boneName}".format(packetRateHz), color = Color(0xFF8BE9FD))
                 Text("${lastLog.address} -> ${lastLog.summary}", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.bodySmall)
             }
