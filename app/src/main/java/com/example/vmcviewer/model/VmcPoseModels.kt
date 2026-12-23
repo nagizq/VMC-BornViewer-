@@ -13,7 +13,7 @@ data class Quat(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f, val w: 
 
         val sinp = 2f * (w * y - z * x)
         val pitch = if (kotlin.math.abs(sinp) >= 1f) {
-            kotlin.math.copySign(Math.PI.toFloat() / 2f, sinp)
+            java.lang.Math.copySign(Math.PI.toFloat() / 2f, sinp)
         } else {
             asin(sinp)
         }
