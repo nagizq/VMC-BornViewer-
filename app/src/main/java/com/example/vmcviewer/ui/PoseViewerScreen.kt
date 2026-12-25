@@ -160,8 +160,6 @@ fun PoseViewerScreen(
             ) {
                 val cx = size.width * 0.5f
                 val hip = Offset(cx, size.height * 0.60f)
-                val chest = Offset(cx, size.height * 0.36f)
-                val head = Offset(cx, size.height * 0.18f)
 
                 fun applyInvert(boneName: String): Quat {
                     val mirroredName = if (invertFlags.mirrorLeftRight) {
@@ -190,26 +188,48 @@ fun PoseViewerScreen(
                     )
                 }
 
-                val lUpperEnd = limbEnd(chest, 78f, applyInvert("LeftUpperArm"), 155f)
-                val lLowerEnd = limbEnd(lUpperEnd, 68f, applyInvert("LeftLowerArm"), 170f)
-                val rUpperEnd = limbEnd(chest, 78f, applyInvert("RightUpperArm"), 25f)
-                val rLowerEnd = limbEnd(rUpperEnd, 68f, applyInvert("RightLowerArm"), 10f)
-                val lLegEnd = limbEnd(hip, 110f, applyInvert("LeftFoot"), 100f)
-                val rLegEnd = limbEnd(hip, 110f, applyInvert("RightFoot"), 80f)
+                // 体幹・頭部 (Spine, Chest, Head)
+                val spine = limbEnd(hip, 48f, applyInvert("Spine"), -90f)
+                val chest = limbEnd(spine, 52f, applyInvert("Chest"), -90f)
+                val head = limbEnd(chest, 56f, applyInvert("Head"), -90f)
+
+                // 左腕 (LeftUpperArm, LeftLowerArm, LeftHand)
+                val lUpperEnd = limbEnd(chest, 70f, applyInvert("LeftUpperArm"), 155f)
+                val lLowerEnd = limbEnd(lUpperEnd, 60f, applyInvert("LeftLowerArm"), 170f)
+                val lHandEnd = limbEnd(lLowerEnd, 28f, applyInvert("LeftHand"), 175f)
+
+                // 右腕 (RightUpperArm, RightLowerArm, RightHand)
+                val rUpperEnd = limbEnd(chest, 70f, applyInvert("RightUpperArm"), 25f)
+                val rLowerEnd = limbEnd(rUpperEnd, 60f, applyInvert("RightLowerArm"), 10f)
+                val rHandEnd = limbEnd(rLowerEnd, 28f, applyInvert("RightHand"), 5f)
+
+                // 左脚 (LeftLowerLeg, LeftFoot)
+                val lLowerLegEnd = limbEnd(hip, 68f, applyInvert("LeftLowerLeg"), 100f)
+                val lFootEnd = limbEnd(lLowerLegEnd, 42f, applyInvert("LeftFoot"), 105f)
+
+                // 右脚 (RightLowerLeg, RightFoot)
+                val rLowerLegEnd = limbEnd(hip, 68f, applyInvert("RightLowerLeg"), 80f)
+                val rFootEnd = limbEnd(rLowerLegEnd, 42f, applyInvert("RightFoot"), 75f)
 
                 val stroke = 10f
-                drawLine(Color(0xFF94A3B8), hip, chest, stroke, StrokeCap.Round)
+                drawLine(Color(0xFF94A3B8), hip, spine, stroke, StrokeCap.Round)
+                drawLine(Color(0xFFCBD5E1), spine, chest, stroke, StrokeCap.Round)
                 drawLine(Color(0xFF94A3B8), chest, head, stroke, StrokeCap.Round)
                 drawCircle(Color(0xFFF8FAFC), radius = 22f, center = head)
 
                 drawLine(Color(0xFF38BDF8), chest, lUpperEnd, stroke, StrokeCap.Round)
                 drawLine(Color(0xFF7DD3FC), lUpperEnd, lLowerEnd, stroke * 0.85f, StrokeCap.Round)
+                drawLine(Color(0xFFBAE6FD), lLowerEnd, lHandEnd, stroke * 0.65f, StrokeCap.Round)
 
                 drawLine(Color(0xFFF472B6), chest, rUpperEnd, stroke, StrokeCap.Round)
                 drawLine(Color(0xFFF9A8D4), rUpperEnd, rLowerEnd, stroke * 0.85f, StrokeCap.Round)
+                drawLine(Color(0xFFFBCFE8), rLowerEnd, rHandEnd, stroke * 0.65f, StrokeCap.Round)
 
-                drawLine(Color(0xFF34D399), hip, lLegEnd, stroke, StrokeCap.Round)
-                drawLine(Color(0xFFA7F3D0), hip, rLegEnd, stroke, StrokeCap.Round)
+                drawLine(Color(0xFF34D399), hip, lLowerLegEnd, stroke, StrokeCap.Round)
+                drawLine(Color(0xFF6EE7B7), lLowerLegEnd, lFootEnd, stroke * 0.8f, StrokeCap.Round)
+
+                drawLine(Color(0xFFA7F3D0), hip, rLowerLegEnd, stroke, StrokeCap.Round)
+                drawLine(Color(0xFFD1FAE5), rLowerLegEnd, rFootEnd, stroke * 0.8f, StrokeCap.Round)
             }
         }
 
