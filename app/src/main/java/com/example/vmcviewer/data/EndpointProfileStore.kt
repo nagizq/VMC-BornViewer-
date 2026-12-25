@@ -94,8 +94,10 @@ class EndpointProfileStore(context: Context) {
 
     fun loadActiveProfileId(): String? = prefs.getString(KEY_ACTIVE_ID, null)
 
-    fun saveActiveProfileId(id: String) {
-        prefs.edit().putString(KEY_ACTIVE_ID, id).apply()
+    fun saveActiveProfileId(id: String?) {
+        prefs.edit().apply {
+            if (id == null) remove(KEY_ACTIVE_ID) else putString(KEY_ACTIVE_ID, id)
+        }.apply()
     }
 
     private fun defaultSeedProfiles(): List<EndpointProfile> = listOf(

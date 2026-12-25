@@ -8,10 +8,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.example.vmcviewer.model.*
@@ -21,13 +24,13 @@ import kotlin.math.sin
 @Composable
 fun PoseViewerScreen(
     profiles: List<EndpointProfile>,
-    activeProfileId: String?,
-    listenPort: Int,
-    hostIp: String,
+    activePresetId: String?,
+    appliedIp: String,
+    appliedPort: Int,
     onSelectProfile: (EndpointProfile) -> Unit,
     onSaveProfile: (label: String, hostIp: String, port: Int) -> Unit,
     onDeleteProfile: (String) -> Unit,
-    onPortChange: (Int) -> Unit,
+    onRebind: (hostIp: String, port: Int) -> Unit,
     packetRateHz: Float,
     lastLog: PacketLog,
     bones: Map<String, BonePose>,
@@ -35,9 +38,107 @@ fun PoseViewerScreen(
     onInvertFlagsChange: (InvertFlags) -> Unit,
     onResetPose: () -> Unit
 ) {
-    var portInput by remember(listenPort) { mutableStateOf(listenPort.toString()) }
-    var ipInput by remember(hostIp) { mutableStateOf(hostIp) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    var draftIp by remember { mutableStateOf(appliedIp) }
+    var draftPort by remember { mutableStateOf(appliedPort.toString()) }
     var labelInput by remember { mutableStateOf("") }
+    var validationError by remember { mutableStateOf<String?>(null) }
+    var pendingSwitchProfile by remember { mutableStateOf<EndpointProfile?>(null) }
+
+    LaunchedEffect(appliedIp, appliedPort) {
+        draftIp = appliedIp
+        draftPort = appliedPort.toString()
+    }
+
+    val activePreset = profiles.firstOrNull { it.id == activePresetId }
+    val trimmedDraftIp = draftIp.trim()
+    val trimmedDraftPort = draftPort.trim()
+    val isDirtyAgainstApplied =
+        trimmedDraftIp != appliedIp || trimmedDraftPort != appliedPort.toString()
+    val isDirtyAgainstPreset =
+        activePreset != null &&
+            (trimmedDraftIp != activePreset.hostIp || trimmedDraftPort != activePreset.port.toString())
+    val isDirtyManualEdit = isDirtyAgainstApplied || isDirtyAgainstPreset
+
+    fun dismissFocusAndKeyboard() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
+    fun validateDraft(): Pair<String, Int>? {
+        val cleanIp = draftIp.trim()
+        val parsedPort = draftPort.trim().toIntOrNull()
+        if (cleanIp.isEmpty()) {
+            validationError = "Source/Bind IP を入力してください"
+            return null
+        }
+        if (parsedPort == null || parsedPort !in 1024..65535) {
+            validationError = "UDP Port は 1024〜65535 の範囲で入力してください"
+            return null
+        }
+        validationError = null
+        return cleanIp to parsedPort
+    }
+
+    pendingSwitchProfile?.let { targetProfile ->
+        AlertDialog(
+            onDismissRequest = {
+                dismissFocusAndKeyboard()
+                pendingSwitchProfile = null
+            },
+            title = { Text("未保存の手入力があります") },
+            text = {
+                Text(
+                    "現在の入力（${trimmedDraftIp.ifEmpty { "(空)" }}:${trimmedDraftPort.ifEmpty { "(空)" }}）は未保存です。" +
+                        "プリセット「${targetProfile.label}」へ切り替える前に操作を選択してください。"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        dismissFocusAndKeyboard()
+                        pendingSwitchProfile = null
+                        validationError = null
+                        draftIp = targetProfile.hostIp
+                        draftPort = targetProfile.port.toString()
+                        onSelectProfile(targetProfile)
+                    }
+                ) {
+                    Text("破棄して切替")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            dismissFocusAndKeyboard()
+                            pendingSwitchProfile = null
+                        }
+                    ) {
+                        Text("キャンセル")
+                    }
+                    TextButton(
+                        onClick = {
+                            dismissFocusAndKeyboard()
+                            val validated = validateDraft()
+                            pendingSwitchProfile = null
+                            if (validated != null) {
+                                val (cleanIp, parsedPort) = validated
+                                draftIp = cleanIp
+                                draftPort = parsedPort.toString()
+                                onSaveProfile(labelInput.trim(), cleanIp, parsedPort)
+                                labelInput = ""
+                            }
+                        }
+                    ) {
+                        Text("現在の値で新規保存")
+                    }
+                }
+            }
+        )
+    }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = Color.White,
@@ -65,8 +166,11 @@ fun PoseViewerScreen(
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = ipInput,
-                        onValueChange = { ipInput = it },
+                        value = draftIp,
+                        onValueChange = {
+                            draftIp = it
+                            validationError = null
+                        },
                         label = { Text("Source/Bind IP") },
                         singleLine = true,
                         textStyle = TextStyle(color = Color.White),
@@ -74,8 +178,11 @@ fun PoseViewerScreen(
                         modifier = Modifier.weight(1.4f)
                     )
                     OutlinedTextField(
-                        value = portInput,
-                        onValueChange = { portInput = it.filter { ch -> ch.isDigit() } },
+                        value = draftPort,
+                        onValueChange = {
+                            draftPort = it.filter { ch -> ch.isDigit() }
+                            validationError = null
+                        },
                         label = { Text("UDP Port") },
                         singleLine = true,
                         textStyle = TextStyle(color = Color.White),
@@ -84,28 +191,67 @@ fun PoseViewerScreen(
                     )
                 }
 
+                validationError?.let { err ->
+                    Text(err, color = Color(0xFFF87171), style = MaterialTheme.typography.bodySmall)
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
-                        portInput.toIntOrNull()?.let { if (it in 1024..65535) onPortChange(it) }
+                        dismissFocusAndKeyboard()
+                        val validated = validateDraft() ?: return@Button
+                        val (cleanIp, parsedPort) = validated
+                        draftIp = cleanIp
+                        draftPort = parsedPort.toString()
+                        onRebind(cleanIp, parsedPort)
                     }) {
                         Text("再バインド")
                     }
-                    OutlinedButton(onClick = onResetPose) {
+                    OutlinedButton(onClick = {
+                        dismissFocusAndKeyboard()
+                        onResetPose()
+                    }) {
                         Text("リセット")
                     }
                 }
 
                 // プリセット一覧（保存済みプロファイルを横スクロール選択）
-                Text("Endpoint Presets", color = Color(0xFFE2E8F0), style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (activePresetId == null) "Endpoint Presets (カスタム)" else "Endpoint Presets",
+                        color = Color(0xFFE2E8F0),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    if (isDirtyManualEdit) {
+                        Text(
+                            text = "未保存の手入力あり",
+                            color = Color(0xFFFBBF24),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     profiles.forEach { profile ->
-                        val selected = profile.id == activeProfileId
+                        val selected = profile.id == activePresetId
                         FilterChip(
                             selected = selected,
-                            onClick = { onSelectProfile(profile) },
+                            onClick = {
+                                dismissFocusAndKeyboard()
+                                validationError = null
+                                if (isDirtyManualEdit) {
+                                    pendingSwitchProfile = profile
+                                } else {
+                                    draftIp = profile.hostIp
+                                    draftPort = profile.port.toString()
+                                    onSelectProfile(profile)
+                                }
+                            },
                             label = { Text("${profile.label} :${profile.port}") },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = Color(0xFF10151D),
@@ -129,25 +275,34 @@ fun PoseViewerScreen(
                         modifier = Modifier.weight(1f)
                     )
                     Button(onClick = {
-                        val parsedPort = portInput.toIntOrNull()
-                        if (parsedPort != null && parsedPort in 1024..65535) {
-                            onSaveProfile(labelInput, ipInput, parsedPort)
-                            labelInput = ""
-                        }
+                        dismissFocusAndKeyboard()
+                        val validated = validateDraft() ?: return@Button
+                        val (cleanIp, parsedPort) = validated
+                        draftIp = cleanIp
+                        draftPort = parsedPort.toString()
+                        onSaveProfile(labelInput.trim(), cleanIp, parsedPort)
+                        labelInput = ""
                     }) {
                         Text("保存")
                     }
                 }
 
-                profiles.firstOrNull { it.id == activeProfileId }?.let { active ->
+                activePreset?.let { active ->
                     if (!active.id.startsWith("seed-")) {
-                        TextButton(onClick = { onDeleteProfile(active.id) }) {
+                        TextButton(onClick = {
+                            dismissFocusAndKeyboard()
+                            validationError = null
+                            onDeleteProfile(active.id)
+                        }) {
                             Text("選択中プリセットを削除", color = Color(0xFFF87171))
                         }
                     }
                 }
 
-                Text("Rate: %.1f pkt/s | Last: ${lastLog.boneName}".format(packetRateHz), color = Color(0xFF8BE9FD))
+                Text(
+                    "Listening: $appliedIp:$appliedPort | Rate: %.1f pkt/s | Last: ${lastLog.boneName}".format(packetRateHz),
+                    color = Color(0xFF8BE9FD)
+                )
                 Text("${lastLog.address} -> ${lastLog.summary}", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.bodySmall)
             }
         }

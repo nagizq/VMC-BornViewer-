@@ -26,9 +26,10 @@ class MainActivity : ComponentActivity() {
             }
 
             var profiles by remember { mutableStateOf(initialProfiles) }
-            var activeProfileId by remember { mutableStateOf<String?>(initialActive.id) }
-            var hostIp by remember { mutableStateOf(initialActive.hostIp) }
-            var listenPort by remember { mutableIntStateOf(initialActive.port) }
+            var activePresetId by remember { mutableStateOf<String?>(initialActive.id) }
+            var appliedIp by remember { mutableStateOf(initialActive.hostIp) }
+            var appliedPort by remember { mutableIntStateOf(initialActive.port) }
+            var rebindNonce by remember { mutableIntStateOf(0) }
 
             var invertFlags by remember { mutableStateOf(InvertFlags()) }
             var lastLog by remember { mutableStateOf(PacketLog()) }
@@ -36,7 +37,14 @@ class MainActivity : ComponentActivity() {
             val bones = remember { mutableStateMapOf<String, BonePose>() }
             val timestamps = remember { ArrayDeque<Long>() }
 
-            DisposableEffect(listenPort) {
+            DisposableEffect(appliedIp, appliedPort, rebindNonce) {
+                timestamps.clear()
+                packetRateHz = 0f
+                lastLog = PacketLog(
+                    address = "$appliedIp:$appliedPort",
+                    boneName = "-",
+                    summary = "待機中 ($appliedIp:$appliedPort)"
+                )
                 val osc = VmcOscReceiver { pose, log, nowMs ->
                     runOnUiThread {
                         bones[pose.name] = pose
@@ -48,7 +56,7 @@ class MainActivity : ComponentActivity() {
                         packetRateHz = timestamps.size.toFloat()
                     }
                 }
-                osc.start(listenPort)
+                osc.start(appliedPort, appliedIp)
                 receiver = osc
                 onDispose {
                     osc.stop()
@@ -58,22 +66,29 @@ class MainActivity : ComponentActivity() {
 
             PoseViewerScreen(
                 profiles = profiles,
-                activeProfileId = activeProfileId,
-                listenPort = listenPort,
-                hostIp = hostIp,
+                activePresetId = activePresetId,
+                appliedIp = appliedIp,
+                appliedPort = appliedPort,
                 onSelectProfile = { profile ->
-      activeProfileId = profile.id
-                    hostIp = profile.hostIp
-                    listenPort = profile.port
+                    activePresetId = profile.id
+                    appliedIp = profile.hostIp
+                    appliedPort = profile.port
+                    rebindNonce++
                     profileStore.saveActiveProfileId(profile.id)
                 },
                 onSaveProfile = { label, ip, port ->
-                    val updated = profileStore.upsertProfile(profiles, label, ip, port)
+                    val cleanIp = ip.trim().ifEmpty { "0.0.0.0" }
+                    val updated = profileStore.upsertProfile(profiles, label, cleanIp, port)
                     profiles = updated
-                    val target = updated.firstOrNull { it.port == port && it.hostIp == ip } ?: updated.last()
-                    activeProfileId = target.id
-                    hostIp = target.hostIp
-                    listenPort = target.port
+                    val target = updated.firstOrNull {
+                        it.port == port && it.hostIp == cleanIp &&
+                            (label.isBlank() || it.label.equals(label.trim(), ignoreCase = true))
+                    } ?: updated.firstOrNull { it.port == port && it.hostIp == cleanIp }
+                        ?: updated.last()
+                    activePresetId = target.id
+                    appliedIp = target.hostIp
+                    appliedPort = target.port
+                    rebindNonce++
                     profileStore.saveActiveProfileId(target.id)
                 },
                 onDeleteProfile = { id ->
@@ -81,15 +96,26 @@ class MainActivity : ComponentActivity() {
                     profiles = updated
                     val next = updated.firstOrNull()
                     if (next != null) {
-                        activeProfileId = next.id
-                        hostIp = next.hostIp
-                        listenPort = next.port
+                        activePresetId = next.id
+                        appliedIp = next.hostIp
+                        appliedPort = next.port
+                        rebindNonce++
                         profileStore.saveActiveProfileId(next.id)
                     } else {
-                        activeProfileId = null
+                        activePresetId = null
+                        profileStore.saveActiveProfileId(null)
                     }
                 },
-                onPortChange = { listenPort = it },
+                onRebind = { ip, port ->
+                    val cleanIp = ip.trim().ifEmpty { "0.0.0.0" }
+                    val matchedPreset = profiles.firstOrNull { it.id == activePresetId && it.hostIp == cleanIp && it.port == port }
+                        ?: profiles.firstOrNull { it.hostIp == cleanIp && it.port == port }
+                    activePresetId = matchedPreset?.id
+                    appliedIp = cleanIp
+                    appliedPort = port
+                    rebindNonce++
+                    profileStore.saveActiveProfileId(activePresetId)
+                },
                 packetRateHz = packetRateHz,
                 lastLog = lastLog,
                 bones = bones,
@@ -97,7 +123,10 @@ class MainActivity : ComponentActivity() {
                 onInvertFlagsChange = { invertFlags = it },
                 onResetPose = {
                     bones.clear()
-                    lastLog = PacketLog(summary = "リセット済み")
+                    lastLog = PacketLog(
+                        address = "$appliedIp:$appliedPort",
+                        summary = "リセット済み"
+                    )
                     packetRateHz = 0f
                 }
             )

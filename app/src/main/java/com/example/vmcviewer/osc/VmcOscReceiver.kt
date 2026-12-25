@@ -6,6 +6,8 @@ import com.example.vmcviewer.model.Quat
 import com.example.vmcviewer.model.Vec3
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.SocketException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -18,12 +20,12 @@ class VmcOscReceiver(
     private var socket: DatagramSocket? = null
     private var thread: Thread? = null
 
-    fun start(port: Int) {
+    fun start(port: Int, bindIp: String = "0.0.0.0") {
         stop()
         running.set(true)
         thread = Thread({
             try {
-                val ds = DatagramSocket(port).apply { soTimeout = 500 }
+                val ds = createSocket(port, bindIp).apply { soTimeout = 500 }
                 socket = ds
                 val buf = ByteArray(4096)
                 while (running.get()) {
@@ -47,6 +49,22 @@ class VmcOscReceiver(
         socket?.close()
         thread?.join(600)
         thread = null
+    }
+
+    private fun createSocket(port: Int, bindIp: String): DatagramSocket {
+        val cleanIp = bindIp.trim()
+        if (cleanIp.isEmpty() || cleanIp == "0.0.0.0") {
+            return DatagramSocket(port)
+        }
+        return runCatching {
+            val addr = InetAddress.getByName(cleanIp)
+            val isLocalBindable = addr.isAnyLocalAddress ||
+                addr.isLoopbackAddress ||
+                NetworkInterface.getByInetAddress(addr) != null
+            if (isLocalBindable) DatagramSocket(port, addr) else DatagramSocket(port)
+        }.getOrElse {
+            DatagramSocket(port)
+        }
     }
 
     private fun parsePacket(data: ByteArray, length: Int, nowMs: Long) {
