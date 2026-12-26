@@ -2,10 +2,41 @@ package com.example.vmcviewer.model
 
 import kotlin.math.asin
 import kotlin.math.atan2
+import kotlin.math.sqrt
 
-data class Vec3(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f)
+data class Vec3(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f) {
+    operator fun plus(other: Vec3): Vec3 = Vec3(x + other.x, y + other.y, z + other.z)
+    operator fun minus(other: Vec3): Vec3 = Vec3(x - other.x, y - other.y, z - other.z)
+    operator fun times(scalar: Float): Vec3 = Vec3(x * scalar, y * scalar, z * scalar)
+}
 
 data class Quat(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f, val w: Float = 1f) {
+    fun normalized(): Quat {
+        val lenSq = x * x + y * y + z * z + w * w
+        if (lenSq < 1e-8f) return Quat()
+        val invLen = 1f / sqrt(lenSq)
+        return Quat(x * invLen, y * invLen, z * invLen, w * invLen)
+    }
+
+    operator fun times(other: Quat): Quat = Quat(
+        x = w * other.x + x * other.w + y * other.z - z * other.y,
+        y = w * other.y - x * other.z + y * other.w + z * other.x,
+        z = w * other.z + x * other.y - y * other.x + z * other.w,
+        w = w * other.w - x * other.x - y * other.y - z * other.z
+    )
+
+    fun rotate(v: Vec3): Vec3 {
+        val n = normalized()
+        val tx = 2f * (n.y * v.z - n.z * v.y)
+        val ty = 2f * (n.z * v.x - n.x * v.z)
+        val tz = 2f * (n.x * v.y - n.y * v.x)
+        return Vec3(
+            x = v.x + n.w * tx + (n.y * tz - n.z * ty),
+            y = v.y + n.w * ty + (n.z * tx - n.x * tz),
+            z = v.z + n.w * tz + (n.x * ty - n.y * tx)
+        )
+    }
+
     fun toEulerDeg(): Vec3 {
         val sinrCosp = 2f * (w * x + y * z)
         val cosrCosp = 1f - 2f * (x * x + y * y)

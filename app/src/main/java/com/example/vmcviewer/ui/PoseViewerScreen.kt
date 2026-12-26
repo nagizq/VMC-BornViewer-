@@ -2,21 +2,30 @@ package com.example.vmcviewer.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.vmcviewer.model.*
 import kotlin.math.cos
 import kotlin.math.sin
@@ -300,91 +309,393 @@ fun PoseViewerScreen(
                 }
 
                 Text(
-                    "Listening: $appliedIp:$appliedPort | Rate: %.1f pkt/s | Last: ${lastLog.boneName}".format(packetRateHz),
-                    color = Color(0xFF8BE9FD)
+                    text = "Listening: $appliedIp:$appliedPort | Rate: %5.1f pkt/s | Last: ${lastLog.boneName}".format(packetRateHz),
+                    color = Color(0xFF8BE9FD),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Text("${lastLog.address} -> ${lastLog.summary}", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = "${lastLog.address} -> ${lastLog.summary}",
+                    color = Color(0xFFCBD5E1),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
+        var cameraYawDeg by remember { mutableFloatStateOf(0f) }
+        var cameraPitchDeg by remember { mutableFloatStateOf(16f) }
+        var cameraZoom by remember { mutableFloatStateOf(1.0f) }
+        val textMeasurer = rememberTextMeasurer()
+
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF141820))) {
-            Canvas(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(340.dp)
-            ) {
-                val cx = size.width * 0.5f
-                val hip = Offset(cx, size.height * 0.60f)
-
-                fun applyInvert(boneName: String): Quat {
-                    val mirroredName = if (invertFlags.mirrorLeftRight) {
-                        when {
-                            boneName.startsWith("Left") -> "Right" + boneName.removePrefix("Left")
-                            boneName.startsWith("Right") -> "Left" + boneName.removePrefix("Right")
-                            else -> boneName
+                    .height(360.dp)
+                    .clipToBounds()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            cameraYawDeg = (cameraYawDeg + pan.x * 0.45f) % 360f
+                            cameraPitchDeg = (cameraPitchDeg + pan.y * 0.35f).coerceIn(-75f, 80f)
+                            cameraZoom = (cameraZoom * zoom).coerceIn(0.55f, 2.2f)
                         }
-                    } else boneName
-                    val src = bones[mirroredName] ?: bones[boneName] ?: return Quat()
-                    val r = src.rot
-                    return Quat(
-                        x = if (invertFlags.invertX) -r.x else r.x,
-                        y = if (invertFlags.invertY) -r.y else r.y,
-                        z = if (invertFlags.invertZ) -r.z else r.z,
-                        w = if (invertFlags.negateW) -r.w else r.w
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width * 0.5f
+                    val cy = size.height * 0.54f
+                    val yawRad = Math.toRadians(cameraYawDeg.toDouble())
+                    val pitchRad = Math.toRadians(cameraPitchDeg.toDouble())
+                    val cosY = cos(yawRad).toFloat()
+                    val sinY = sin(yawRad).toFloat()
+                    val cosP = cos(pitchRad).toFloat()
+                    val sinP = sin(pitchRad).toFloat()
+
+                    val target = Vec3(0f, 0.85f, 0f)
+                    val camDist = 3.3f / cameraZoom
+                    val focalScale = size.minDimension * 0.92f
+
+                    data class ProjectedPoint(
+                        val offset: Offset,
+                        val depth: Float,
+                        val scale: Float,
+                        val alpha: Float
                     )
+
+                    fun rotateToCamera(v: Vec3): Vec3 {
+                        val x1 = v.x * cosY - v.z * sinY
+                        val z1 = v.x * sinY + v.z * cosY
+                        val y1 = v.y
+                        val y2 = y1 * cosP - z1 * sinP
+                        val z2 = y1 * sinP + z1 * cosP
+                        return Vec3(x1, y2, z2)
+                    }
+
+                    fun project(world: Vec3): ProjectedPoint {
+                        val cam = rotateToCamera(world - target)
+                        val depth = (camDist - cam.z).coerceAtLeast(0.35f)
+                        val scale = (camDist / depth).coerceIn(0.6f, 1.6f)
+                        val proj = focalScale / depth
+                        val alpha = (0.35f + 0.65f * ((scale - 0.6f) / 1.0f)).coerceIn(0.38f, 1.0f)
+                        return ProjectedPoint(
+                            offset = Offset(cx + cam.x * proj, cy - cam.y * proj),
+                            depth = depth,
+                            scale = scale,
+                            alpha = alpha
+                        )
+                    }
+
+                    // 1. XZ 床グリッド (y = 0f)
+                    val gridHalf = 1.6f
+                    val gridStep = 0.4f
+                    var g = -gridHalf
+                    while (g <= gridHalf + 0.001f) {
+                        val isCenter = kotlin.math.abs(g) < 0.01f
+                        val gridColor = if (isCenter) Color(0xFF475569).copy(alpha = 0.36f)
+                        else Color(0xFF334155).copy(alpha = 0.22f)
+                        val p1 = project(Vec3(g, 0f, -gridHalf))
+                        val p2 = project(Vec3(g, 0f, gridHalf))
+                        drawLine(gridColor, p1.offset, p2.offset, strokeWidth = if (isCenter) 2f else 1.2f)
+
+                        val p3 = project(Vec3(-gridHalf, 0f, g))
+                        val p4 = project(Vec3(gridHalf, 0f, g))
+                        drawLine(gridColor, p3.offset, p4.offset, strokeWidth = if (isCenter) 2f else 1.2f)
+                        g += gridStep
+                    }
+
+                    // 2. 13ボーン姿勢計算 (applyInvert 経由)
+                    fun applyInvert(boneName: String): Quat {
+                        val mirroredName = if (invertFlags.mirrorLeftRight) {
+                            when {
+                                boneName.startsWith("Left") -> "Right" + boneName.removePrefix("Left")
+                                boneName.startsWith("Right") -> "Left" + boneName.removePrefix("Right")
+                                else -> boneName
+                            }
+                        } else boneName
+                        val src = bones[mirroredName] ?: bones[boneName] ?: return Quat()
+                        val r = src.rot
+                        return Quat(
+                            x = if (invertFlags.invertX) -r.x else r.x,
+                            y = if (invertFlags.invertY) -r.y else r.y,
+                            z = if (invertFlags.invertZ) -r.z else r.z,
+                            w = if (invertFlags.negateW) -r.w else r.w
+                        )
+                    }
+
+                    val hip = Vec3(0f, 0.85f, 0f)
+                    val qSpine = applyInvert("Spine").normalized()
+                    val spine = hip + qSpine.rotate(Vec3(0f, 0.24f, 0f))
+                    val qChest = (qSpine * applyInvert("Chest")).normalized()
+                    val chest = spine + qChest.rotate(Vec3(0f, 0.26f, 0f))
+                    val qHead = (qChest * applyInvert("Head")).normalized()
+                    val head = chest + qHead.rotate(Vec3(0f, 0.28f, 0f))
+
+                    // 左腕 (LeftUpperArm, LeftLowerArm, LeftHand)
+                    val lShoulder = chest + qChest.rotate(Vec3(-0.13f, 0f, 0f))
+                    val qLUpper = (qChest * applyInvert("LeftUpperArm")).normalized()
+                    val lUpperEnd = lShoulder + qLUpper.rotate(Vec3(-0.27f, -0.14f, 0.04f))
+                    val qLLower = (qLUpper * applyInvert("LeftLowerArm")).normalized()
+                    val lLowerEnd = lUpperEnd + qLLower.rotate(Vec3(-0.24f, -0.06f, 0.06f))
+                    val qLHand = (qLLower * applyInvert("LeftHand")).normalized()
+                    val lHandEnd = lLowerEnd + qLHand.rotate(Vec3(-0.12f, -0.02f, 0.03f))
+
+                    // 右腕 (RightUpperArm, RightLowerArm, RightHand)
+                    val rShoulder = chest + qChest.rotate(Vec3(0.13f, 0f, 0f))
+                    val qRUpper = (qChest * applyInvert("RightUpperArm")).normalized()
+                    val rUpperEnd = rShoulder + qRUpper.rotate(Vec3(0.27f, -0.14f, 0.04f))
+                    val qRLower = (qRUpper * applyInvert("RightLowerArm")).normalized()
+                    val rLowerEnd = rUpperEnd + qRLower.rotate(Vec3(0.24f, -0.06f, 0.06f))
+                    val qRHand = (qRLower * applyInvert("RightHand")).normalized()
+                    val rHandEnd = rLowerEnd + qRHand.rotate(Vec3(0.12f, -0.02f, 0.03f))
+
+                    // 左脚 (LeftLowerLeg, LeftFoot)
+                    val lHip = hip + Vec3(-0.10f, 0f, 0f)
+                    val qLLeg = applyInvert("LeftLowerLeg").normalized()
+                    val lLowerLegEnd = lHip + qLLeg.rotate(Vec3(-0.04f, -0.42f, 0.02f))
+                    val qLFoot = (qLLeg * applyInvert("LeftFoot")).normalized()
+                    val lFootEnd = lLowerLegEnd + qLFoot.rotate(Vec3(-0.02f, -0.36f, 0.07f))
+
+                    // 右脚 (RightLowerLeg, RightFoot)
+                    val rHip = hip + Vec3(0.10f, 0f, 0f)
+                    val qRLeg = applyInvert("RightLowerLeg").normalized()
+                    val rLowerLegEnd = rHip + qRLeg.rotate(Vec3(0.04f, -0.42f, 0.02f))
+                    val qRFoot = (qRLeg * applyInvert("RightFoot")).normalized()
+                    val rFootEnd = rLowerLegEnd + qRFoot.rotate(Vec3(0.02f, -0.36f, 0.07f))
+
+                    // 3. Z-sort 描画リスト構築
+                    sealed class DrawPrimitive(val depth: Float) {
+                        class Segment(
+                            val a: ProjectedPoint,
+                            val b: ProjectedPoint,
+                            val color: Color,
+                            val baseStroke: Float,
+                            depth: Float
+                        ) : DrawPrimitive(depth)
+
+                        class Joint(
+                            val pt: ProjectedPoint,
+                            val color: Color,
+                            val baseRadius: Float
+                        ) : DrawPrimitive(pt.depth)
+                    }
+
+                    val pHip = project(hip)
+                    val pSpine = project(spine)
+                    val pChest = project(chest)
+                    val pHead = project(head)
+                    val pLShoulder = project(lShoulder)
+                    val pLUpper = project(lUpperEnd)
+                    val pLLower = project(lLowerEnd)
+                    val pLHand = project(lHandEnd)
+                    val pRShoulder = project(rShoulder)
+                    val pRUpper = project(rUpperEnd)
+                    val pRLower = project(rLowerEnd)
+                    val pRHand = project(rHandEnd)
+                    val pLHip = project(lHip)
+                    val pLLowerLeg = project(lLowerLegEnd)
+                    val pLFoot = project(lFootEnd)
+                    val pRHip = project(rHip)
+                    val pRLowerLeg = project(rLowerLegEnd)
+                    val pRFoot = project(rFootEnd)
+
+                    val baseStroke = 10f
+                    val primitives = mutableListOf<DrawPrimitive>()
+
+                    fun addSeg(a: ProjectedPoint, b: ProjectedPoint, color: Color, strokeMul: Float = 1f) {
+                        primitives.add(DrawPrimitive.Segment(a, b, color, baseStroke * strokeMul, (a.depth + b.depth) * 0.5f))
+                    }
+
+                    fun addJoint(pt: ProjectedPoint, color: Color, radius: Float = 5.5f) {
+                        primitives.add(DrawPrimitive.Joint(pt, color, radius))
+                    }
+
+                    // 体幹・頭部
+                    addSeg(pHip, pSpine, Color(0xFF94A3B8))
+                    addSeg(pSpine, pChest, Color(0xFFCBD5E1))
+                    addSeg(pChest, pHead, Color(0xFF94A3B8), 0.9f)
+                    addJoint(pHip, Color(0xFFCBD5E1), 6f)
+                    addJoint(pSpine, Color(0xFFE2E8F0), 5.5f)
+                    addJoint(pChest, Color(0xFFE2E8F0), 6.5f)
+                    addJoint(pHead, Color(0xFFF8FAFC), 20f)
+
+                    // 左腕
+                    addSeg(pChest, pLShoulder, Color(0xFF64748B), 0.7f)
+                    addSeg(pLShoulder, pLUpper, Color(0xFF38BDF8))
+                    addSeg(pLUpper, pLLower, Color(0xFF7DD3FC), 0.85f)
+                    addSeg(pLLower, pLHand, Color(0xFFBAE6FD), 0.65f)
+                    addJoint(pLUpper, Color(0xFF38BDF8), 5f)
+                    addJoint(pLLower, Color(0xFF7DD3FC), 4.5f)
+                    addJoint(pLHand, Color(0xFFBAE6FD), 4f)
+
+                    // 右腕
+                    addSeg(pChest, pRShoulder, Color(0xFF64748B), 0.7f)
+                    addSeg(pRShoulder, pRUpper, Color(0xFFF472B6))
+                    addSeg(pRUpper, pRLower, Color(0xFFF9A8D4), 0.85f)
+                    addSeg(pRLower, pRHand, Color(0xFFFBCFE8), 0.65f)
+                    addJoint(pRUpper, Color(0xFFF472B6), 5f)
+                    addJoint(pRLower, Color(0xFFF9A8D4), 4.5f)
+                    addJoint(pRHand, Color(0xFFFBCFE8), 4f)
+
+                    // 左脚
+                    addSeg(pHip, pLHip, Color(0xFF64748B), 0.7f)
+                    addSeg(pLHip, pLLowerLeg, Color(0xFF34D399))
+                    addSeg(pLLowerLeg, pLFoot, Color(0xFF6EE7B7), 0.8f)
+                    addJoint(pLLowerLeg, Color(0xFF34D399), 5f)
+                    addJoint(pLFoot, Color(0xFF6EE7B7), 4.5f)
+
+                    // 右脚
+                    addSeg(pHip, pRHip, Color(0xFF64748B), 0.7f)
+                    addSeg(pRHip, pRLowerLeg, Color(0xFFA7F3D0))
+                    addSeg(pRLowerLeg, pRFoot, Color(0xFFD1FAE5), 0.8f)
+                    addJoint(pRLowerLeg, Color(0xFFA7F3D0), 5f)
+                    addJoint(pRFoot, Color(0xFFD1FAE5), 4.5f)
+
+                    primitives.sortedByDescending { it.depth }.forEach { item ->
+                        when (item) {
+                            is DrawPrimitive.Segment -> {
+                                val avgScale = (item.a.scale + item.b.scale) * 0.5f
+                                val avgAlpha = (item.a.alpha + item.b.alpha) * 0.5f
+                                drawLine(
+                                    color = item.color.copy(alpha = avgAlpha),
+                                    start = item.a.offset,
+                                    end = item.b.offset,
+                                    strokeWidth = item.baseStroke * avgScale,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            is DrawPrimitive.Joint -> {
+                                drawCircle(
+                                    color = item.color.copy(alpha = item.pt.alpha),
+                                    radius = item.baseRadius * item.pt.scale,
+                                    center = item.pt.offset
+                                )
+                            }
+                        }
+                    }
+
+                    // 4. 右上 XYZ 軸ギズモ (X=赤, Y=緑, Z=青)
+                    val gizmoCenter = Offset(size.width - 42.dp.toPx(), 66.dp.toPx())
+                    val gizmoRadius = 22.dp.toPx()
+                    data class GizmoAxis(val label: String, val dir: Vec3, val color: Color)
+                    val axes = listOf(
+                        GizmoAxis("X", rotateToCamera(Vec3(1f, 0f, 0f)), Color(0xFFEF4444)),
+                        GizmoAxis("Y", rotateToCamera(Vec3(0f, 1f, 0f)), Color(0xFF22C55E)),
+                        GizmoAxis("Z", rotateToCamera(Vec3(0f, 0f, 1f)), Color(0xFF3B82F6))
+                    ).sortedBy { it.dir.z }
+
+                    drawCircle(
+                        color = Color(0xFF0F172A).copy(alpha = 0.65f),
+                        radius = gizmoRadius + 8.dp.toPx(),
+                        center = gizmoCenter
+                    )
+                    axes.forEach { axis ->
+                        val end = Offset(
+                            gizmoCenter.x + axis.dir.x * gizmoRadius,
+                            gizmoCenter.y - axis.dir.y * gizmoRadius
+                        )
+                        drawLine(axis.color, gizmoCenter, end, strokeWidth = 3f, cap = StrokeCap.Round)
+                        val labelOffset = Offset(
+                            gizmoCenter.x + axis.dir.x * (gizmoRadius + 7.dp.toPx()) - 4.dp.toPx(),
+                            gizmoCenter.y - axis.dir.y * (gizmoRadius + 7.dp.toPx()) - 6.dp.toPx()
+                        )
+                        drawText(
+                            textMeasurer = textMeasurer,
+                            text = axis.label,
+                            topLeft = labelOffset,
+                            style = TextStyle(
+                                color = axis.color,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
                 }
 
-                fun limbEnd(origin: Offset, length: Float, q: Quat, baseAngleDeg: Float): Offset {
-                    val euler = q.toEulerDeg()
-                    val angleRad = Math.toRadians((baseAngleDeg + euler.z * 0.5f + euler.x * 0.25f).toDouble())
-                    return Offset(
-                        x = origin.x + (cos(angleRad) * length).toFloat(),
-                        y = origin.y + (sin(angleRad) * length).toFloat()
-                    )
+                // 5. 上部左右 L / R バッジ（mirrorLeftRight 状態表示）
+                val isMirrored = invertFlags.mirrorLeftRight
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = if (isMirrored) Color(0xFF78350F).copy(alpha = 0.85f) else Color(0xFF0F172A).copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = if (isMirrored) "R (MIRROR)" else "L",
+                            color = if (isMirrored) Color(0xFFFBBF24) else Color(0xFF38BDF8),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Surface(
+                        color = if (isMirrored) Color(0xFF78350F).copy(alpha = 0.85f) else Color(0xFF0F172A).copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = if (isMirrored) "L (MIRROR)" else "R",
+                            color = if (isMirrored) Color(0xFFFBBF24) else Color(0xFFF472B6),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                 }
 
-                // 体幹・頭部 (Spine, Chest, Head)
-                val spine = limbEnd(hip, 48f, applyInvert("Spine"), -90f)
-                val chest = limbEnd(spine, 52f, applyInvert("Chest"), -90f)
-                val head = limbEnd(chest, 56f, applyInvert("Head"), -90f)
-
-                // 左腕 (LeftUpperArm, LeftLowerArm, LeftHand)
-                val lUpperEnd = limbEnd(chest, 70f, applyInvert("LeftUpperArm"), 155f)
-                val lLowerEnd = limbEnd(lUpperEnd, 60f, applyInvert("LeftLowerArm"), 170f)
-                val lHandEnd = limbEnd(lLowerEnd, 28f, applyInvert("LeftHand"), 175f)
-
-                // 右腕 (RightUpperArm, RightLowerArm, RightHand)
-                val rUpperEnd = limbEnd(chest, 70f, applyInvert("RightUpperArm"), 25f)
-                val rLowerEnd = limbEnd(rUpperEnd, 60f, applyInvert("RightLowerArm"), 10f)
-                val rHandEnd = limbEnd(rLowerEnd, 28f, applyInvert("RightHand"), 5f)
-
-                // 左脚 (LeftLowerLeg, LeftFoot)
-                val lLowerLegEnd = limbEnd(hip, 68f, applyInvert("LeftLowerLeg"), 100f)
-                val lFootEnd = limbEnd(lLowerLegEnd, 42f, applyInvert("LeftFoot"), 105f)
-
-                // 右脚 (RightLowerLeg, RightFoot)
-                val rLowerLegEnd = limbEnd(hip, 68f, applyInvert("RightLowerLeg"), 80f)
-                val rFootEnd = limbEnd(rLowerLegEnd, 42f, applyInvert("RightFoot"), 75f)
-
-                val stroke = 10f
-                drawLine(Color(0xFF94A3B8), hip, spine, stroke, StrokeCap.Round)
-                drawLine(Color(0xFFCBD5E1), spine, chest, stroke, StrokeCap.Round)
-                drawLine(Color(0xFF94A3B8), chest, head, stroke, StrokeCap.Round)
-                drawCircle(Color(0xFFF8FAFC), radius = 22f, center = head)
-
-                drawLine(Color(0xFF38BDF8), chest, lUpperEnd, stroke, StrokeCap.Round)
-                drawLine(Color(0xFF7DD3FC), lUpperEnd, lLowerEnd, stroke * 0.85f, StrokeCap.Round)
-                drawLine(Color(0xFFBAE6FD), lLowerEnd, lHandEnd, stroke * 0.65f, StrokeCap.Round)
-
-                drawLine(Color(0xFFF472B6), chest, rUpperEnd, stroke, StrokeCap.Round)
-                drawLine(Color(0xFFF9A8D4), rUpperEnd, rLowerEnd, stroke * 0.85f, StrokeCap.Round)
-                drawLine(Color(0xFFFBCFE8), rLowerEnd, rHandEnd, stroke * 0.65f, StrokeCap.Round)
-
-                drawLine(Color(0xFF34D399), hip, lLowerLegEnd, stroke, StrokeCap.Round)
-                drawLine(Color(0xFF6EE7B7), lLowerLegEnd, lFootEnd, stroke * 0.8f, StrokeCap.Round)
-
-                drawLine(Color(0xFFA7F3D0), hip, rLowerLegEnd, stroke, StrokeCap.Round)
-                drawLine(Color(0xFFD1FAE5), rLowerLegEnd, rFootEnd, stroke * 0.8f, StrokeCap.Round)
+                // 6. 下部カメラ操作バー（ズーム・正面リセット）
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .background(Color(0xFF0F172A).copy(alpha = 0.72f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Yaw:%4.0f° Pitch:%3.0f° Zoom:%.2fx".format(cameraYawDeg, cameraPitchDeg, cameraZoom),
+                        color = Color(0xFFCBD5E1),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = { cameraZoom = (cameraZoom - 0.15f).coerceIn(0.55f, 2.2f) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp)
+                        ) {
+                            Text("-", color = Color(0xFFE2E8F0), fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(
+                            onClick = { cameraZoom = (cameraZoom + 0.15f).coerceIn(0.55f, 2.2f) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp)
+                        ) {
+                            Text("+", color = Color(0xFFE2E8F0), fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(
+                            onClick = {
+                                cameraYawDeg = 0f
+                                cameraPitchDeg = 16f
+                                cameraZoom = 1.0f
+                            },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp)
+                        ) {
+                            Text("正面リセット", color = Color(0xFF8BE9FD), fontSize = 11.sp)
+                        }
+                    }
+                }
             }
         }
 

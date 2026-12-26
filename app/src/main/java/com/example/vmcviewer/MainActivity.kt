@@ -45,15 +45,19 @@ class MainActivity : ComponentActivity() {
                     boneName = "-",
                     summary = "待機中 ($appliedIp:$appliedPort)"
                 )
+                var lastUiStatusUpdateMs = 0L
                 val osc = VmcOscReceiver { pose, log, nowMs ->
                     runOnUiThread {
                         bones[pose.name] = pose
-                        lastLog = log
                         timestamps.addLast(nowMs)
                         while (timestamps.isNotEmpty() && nowMs - timestamps.first() > 1000L) {
                             timestamps.removeFirst()
                         }
-                        packetRateHz = timestamps.size.toFloat()
+                        if (nowMs - lastUiStatusUpdateMs >= 150L) {
+                            lastUiStatusUpdateMs = nowMs
+                            lastLog = log
+                            packetRateHz = timestamps.size.toFloat()
+                        }
                     }
                 }
                 osc.start(appliedPort, appliedIp)
