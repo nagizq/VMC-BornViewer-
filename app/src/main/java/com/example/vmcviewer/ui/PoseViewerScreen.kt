@@ -358,13 +358,6 @@ fun PoseViewerScreen(
                     val camDist = 3.3f / cameraZoom
                     val focalScale = size.minDimension * 0.92f
 
-                    data class ProjectedPoint(
-                        val offset: Offset,
-                        val depth: Float,
-                        val scale: Float,
-                        val alpha: Float
-                    )
-
                     fun rotateToCamera(v: Vec3): Vec3 {
                         val x1 = v.x * cosY - v.z * sinY
                         val z1 = v.x * sinY + v.z * cosY
@@ -466,22 +459,6 @@ fun PoseViewerScreen(
                     val rFootEnd = rLowerLegEnd + qRFoot.rotate(Vec3(0.02f, -0.36f, 0.07f))
 
                     // 3. Z-sort 描画リスト構築
-                    sealed class DrawPrimitive(val depth: Float) {
-                        class Segment(
-                            val a: ProjectedPoint,
-                            val b: ProjectedPoint,
-                            val color: Color,
-                            val baseStroke: Float,
-                            depth: Float
-                        ) : DrawPrimitive(depth)
-
-                        class Joint(
-                            val pt: ProjectedPoint,
-                            val color: Color,
-                            val baseRadius: Float
-                        ) : DrawPrimitive(pt.depth)
-                    }
-
                     val pHip = project(hip)
                     val pSpine = project(spine)
                     val pChest = project(chest)
@@ -579,7 +556,6 @@ fun PoseViewerScreen(
                     // 4. 右上 XYZ 軸ギズモ (X=赤, Y=緑, Z=青)
                     val gizmoCenter = Offset(size.width - 42.dp.toPx(), 66.dp.toPx())
                     val gizmoRadius = 22.dp.toPx()
-                    data class GizmoAxis(val label: String, val dir: Vec3, val color: Color)
                     val axes = listOf(
                         GizmoAxis("X", rotateToCamera(Vec3(1f, 0f, 0f)), Color(0xFFEF4444)),
                         GizmoAxis("Y", rotateToCamera(Vec3(0f, 1f, 0f)), Color(0xFF22C55E)),
@@ -719,3 +695,32 @@ private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+private data class ProjectedPoint(
+    val offset: Offset,
+    val depth: Float,
+    val scale: Float,
+    val alpha: Float
+)
+
+private sealed class DrawPrimitive(val depth: Float) {
+    class Segment(
+        val a: ProjectedPoint,
+        val b: ProjectedPoint,
+        val color: Color,
+        val baseStroke: Float,
+        depth: Float
+    ) : DrawPrimitive(depth)
+
+    class Joint(
+        val pt: ProjectedPoint,
+        val color: Color,
+        val baseRadius: Float
+    ) : DrawPrimitive(pt.depth)
+}
+
+private data class GizmoAxis(
+    val label: String,
+    val dir: Vec3,
+    val color: Color
+)
