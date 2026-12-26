@@ -2,7 +2,9 @@ package com.example.vmcviewer.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,8 +18,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -161,11 +165,15 @@ fun PoseViewerScreen(
         cursorColor = Color(0xFF8BE9FD)
     )
 
+    val scrollState = rememberScrollState()
+    var isOrbitDragging by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF101318))
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState, enabled = !isOrbitDragging)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -337,10 +345,37 @@ fun PoseViewerScreen(
                     .height(360.dp)
                     .clipToBounds()
                     .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            cameraYawDeg = (cameraYawDeg + pan.x * 0.45f) % 360f
-                            cameraPitchDeg = (cameraPitchDeg + pan.y * 0.35f).coerceIn(-75f, 80f)
-                            cameraZoom = (cameraZoom * zoom).coerceIn(0.55f, 2.2f)
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                isOrbitDragging = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            },
+                            onDragEnd = {
+                                isOrbitDragging = false
+                            },
+                            onDragCancel = {
+                                isOrbitDragging = false
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                cameraYawDeg = (cameraYawDeg + dragAmount.x * 0.45f) % 360f
+                                cameraPitchDeg = (cameraPitchDeg + dragAmount.y * 0.35f).coerceIn(-75f, 80f)
+                            }
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2) {
+                                    val zoomChange = event.calculateZoom()
+                                    if (zoomChange != 1f) {
+                                        cameraZoom = (cameraZoom * zoomChange).coerceIn(0.55f, 2.2f)
+                                    }
+                                    event.changes.forEach { it.consume() }
+                                }
+                            } while (event.changes.any { it.pressed })
                         }
                     }
             ) {
@@ -381,23 +416,36 @@ fun PoseViewerScreen(
                         )
                     }
 
-                    // 1. XZ 床グリッド (y = 0f)
+                    // 1. XZ 床グリッド (y = 0f) & ワールド XYZ 軸カラー化
                     val gridHalf = 1.6f
                     val gridStep = 0.4f
+                    val subtleGridColor = Color(0xFF334155).copy(alpha = 0.20f)
                     var g = -gridHalf
                     while (g <= gridHalf + 0.001f) {
-                        val isCenter = kotlin.math.abs(g) < 0.01f
-                        val gridColor = if (isCenter) Color(0xFF475569).copy(alpha = 0.36f)
-                        else Color(0xFF334155).copy(alpha = 0.22f)
-                        val p1 = project(Vec3(g, 0f, -gridHalf))
-                        val p2 = project(Vec3(g, 0f, gridHalf))
-                        drawLine(gridColor, p1.offset, p2.offset, strokeWidth = if (isCenter) 2f else 1.2f)
+                        val isOrigin = kotlin.math.abs(g) < 0.01f
+                        if (!isOrigin) {
+                            val p1 = project(Vec3(g, 0f, -gridHalf))
+                            val p2 = project(Vec3(g, 0f, gridHalf))
+                            drawLine(subtleGridColor, p1.offset, p2.offset, strokeWidth = 1.1f)
 
-                        val p3 = project(Vec3(-gridHalf, 0f, g))
-                        val p4 = project(Vec3(gridHalf, 0f, g))
-                        drawLine(gridColor, p3.offset, p4.offset, strokeWidth = if (isCenter) 2f else 1.2f)
+                            val p3 = project(Vec3(-gridHalf, 0f, g))
+                            val p4 = project(Vec3(gridHalf, 0f, g))
+                            drawLine(subtleGridColor, p3.offset, p4.offset, strokeWidth = 1.1f)
+                        }
                         g += gridStep
                     }
+                    // 原点 X軸（赤系）・Z/奥行き軸（青系）・Y/垂直基準ライン（緑系）
+                    val xNeg = project(Vec3(-gridHalf, 0f, 0f))
+                    val xPos = project(Vec3(gridHalf, 0f, 0f))
+                    drawLine(Color(0xFFEF4444).copy(alpha = 0.72f), xNeg.offset, xPos.offset, strokeWidth = 2.6f, cap = StrokeCap.Round)
+
+                    val zNeg = project(Vec3(0f, 0f, -gridHalf))
+                    val zPos = project(Vec3(0f, 0f, gridHalf))
+                    drawLine(Color(0xFF3B82F6).copy(alpha = 0.72f), zNeg.offset, zPos.offset, strokeWidth = 2.6f, cap = StrokeCap.Round)
+
+                    val yOrigin = project(Vec3(0f, 0f, 0f))
+                    val yTop = project(Vec3(0f, 0.85f, 0f))
+                    drawLine(Color(0xFF22C55E).copy(alpha = 0.48f), yOrigin.offset, yTop.offset, strokeWidth = 2.0f, cap = StrokeCap.Round)
 
                     // 2. 13ボーン姿勢計算 (applyInvert 経由)
                     fun applyInvert(boneName: String): Quat {
@@ -609,6 +657,18 @@ fun PoseViewerScreen(
                             color = if (isMirrored) Color(0xFFFBBF24) else Color(0xFF38BDF8),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Surface(
+                        color = if (isOrbitDragging) Color(0xFF0369A1).copy(alpha = 0.90f) else Color(0xFF0F172A).copy(alpha = 0.68f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = if (isOrbitDragging) "ORBIT 回転中" else "長押しで回転",
+                            color = if (isOrbitDragging) Color.White else Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                            fontWeight = if (isOrbitDragging) FontWeight.Bold else FontWeight.Normal,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
