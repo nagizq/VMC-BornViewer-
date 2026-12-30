@@ -83,7 +83,11 @@ data class RxDebugState(
     val rxCount: Long = 0L,
     val lastSender: String = "-",
     val lastErr: String = "-",
-    val preview: String = "-"
+    val preview: String = "-",
+    val jsonRxCount: Long = 0L,
+    val lastJsonType: String = "-",
+    val lastJsonSeq: String = "-",
+    val lastJsonPayload: String = "-"
 )
 
 /**

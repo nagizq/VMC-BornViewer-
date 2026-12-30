@@ -67,19 +67,31 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
-                    onRawPacket = { sender, byteCount, errorReason, preview, nowMs ->
+                    onRawPacket = { ev ->
                         runOnUiThread {
                             val nextCount = rxDebug.rxCount + 1L
-                            if (errorReason != "-" || nowMs - lastRxUiUpdateMs >= 150L || nextCount == 1L) {
-                                lastRxUiUpdateMs = nowMs
+                            val nextJsonCount = if (ev.isJson) rxDebug.jsonRxCount + 1L else rxDebug.jsonRxCount
+                            val nextJsonType = if (ev.isJson) (ev.jsonType ?: "-") else rxDebug.lastJsonType
+                            val nextJsonSeq = if (ev.isJson) (ev.jsonSeq ?: "-") else rxDebug.lastJsonSeq
+                            val nextJsonPayload = if (ev.isJson) (ev.jsonPayload ?: "-") else rxDebug.lastJsonPayload
+
+                            if (ev.isJson || ev.errorReason != "-" || ev.nowMs - lastRxUiUpdateMs >= 150L || nextCount == 1L) {
+                                lastRxUiUpdateMs = ev.nowMs
                                 rxDebug = RxDebugState(
                                     rxCount = nextCount,
-                                    lastSender = sender,
-                                    lastErr = errorReason,
-                                    preview = "${byteCount}B $preview"
+                                    lastSender = ev.sender,
+                                    lastErr = ev.errorReason,
+                                    preview = "${ev.byteCount}B ${ev.preview}",
+                                    jsonRxCount = nextJsonCount,
+                                    lastJsonType = nextJsonType,
+                                    lastJsonSeq = nextJsonSeq,
+                                    lastJsonPayload = nextJsonPayload
                                 )
                             } else {
-                                rxDebug = rxDebug.copy(rxCount = nextCount)
+                                rxDebug = rxDebug.copy(
+                                    rxCount = nextCount,
+                                    jsonRxCount = nextJsonCount
+                                )
                             }
                         }
                     }
@@ -159,6 +171,7 @@ class MainActivity : ComponentActivity() {
                     packetRateHz = 0f
                 },
                 rxDebug = rxDebug,
+                onClearRxDebug = { rxDebug = RxDebugState() },
                 udpState = udpState,
                 onToggleUdpListening = { udpViewModel.toggleListening() }
             )

@@ -4,6 +4,7 @@ import com.example.vmcviewer.model.BonePose
 import com.example.vmcviewer.model.PacketLog
 import com.example.vmcviewer.model.Quat
 import com.example.vmcviewer.model.Vec3
+import org.json.JSONObject
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -14,9 +15,21 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
+data class RawPacketEvent(
+    val sender: String,
+    val byteCount: Int,
+    val errorReason: String,
+    val preview: String,
+    val nowMs: Long,
+    val isJson: Boolean = false,
+    val jsonType: String? = null,
+    val jsonSeq: String? = null,
+    val jsonPayload: String? = null
+)
+
 class VmcOscReceiver(
     private val onBoneUpdated: (BonePose, PacketLog, Long) -> Unit,
-    private val onRawPacket: (sender: String, byteCount: Int, errorReason: String, preview: String, nowMs: Long) -> Unit = { _, _, _, _, _ -> }
+    private val onRawPacket: (RawPacketEvent) -> Unit = {}
 ) {
     private val running = AtomicBoolean(false)
     private var socket: DatagramSocket? = null
@@ -39,7 +52,18 @@ class VmcOscReceiver(
                         val length = packet.length
                         val preview = buildPreview(packet.data, length)
                         val err = parsePacket(packet.data, length, nowMs) ?: "-"
-                        onRawPacket(sender, length, err, preview, nowMs)
+                        val event = if (err == "non_osc(json)") {
+                            buildJsonRawEvent(packet.data, length, sender, preview, nowMs)
+                        } else {
+                            RawPacketEvent(
+                                sender = sender,
+                                byteCount = length,
+                                errorReason = err,
+                                preview = preview,
+                                nowMs = nowMs
+                            )
+                        }
+                        onRawPacket(event)
                     } catch (_: java.net.SocketTimeoutException) {
                     }
                 }
@@ -49,6 +73,36 @@ class VmcOscReceiver(
                 socket = null
             }
         }, "VmcOscReceiverThread").apply { isDaemon = true; start() }
+    }
+
+    private fun buildJsonRawEvent(
+        data: ByteArray,
+        length: Int,
+        sender: String,
+        preview: String,
+        nowMs: Long
+    ): RawPacketEvent {
+        val rawText = String(data, 0, length, Charsets.UTF_8).trim()
+        var jsonType = "-"
+        var jsonSeq = "-"
+        runCatching {
+            val obj = JSONObject(rawText)
+            jsonType = obj.optString("type", "").trim().ifEmpty { "-" }
+            if (obj.has("seq")) {
+                jsonSeq = obj.opt("seq")?.toString() ?: "-"
+            }
+        }
+        return RawPacketEvent(
+            sender = sender,
+            byteCount = length,
+            errorReason = "non_osc(json)",
+            preview = preview,
+            nowMs = nowMs,
+            isJson = true,
+            jsonType = jsonType,
+            jsonSeq = jsonSeq,
+            jsonPayload = rawText.take(512)
+        )
     }
 
     fun stop() {

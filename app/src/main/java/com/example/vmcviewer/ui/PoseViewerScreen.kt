@@ -20,11 +20,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,11 +56,13 @@ fun PoseViewerScreen(
     onInvertFlagsChange: (InvertFlags) -> Unit,
     onResetPose: () -> Unit,
     rxDebug: RxDebugState = RxDebugState(),
+    onClearRxDebug: () -> Unit = {},
     udpState: UdpReceiverUiState = UdpReceiverUiState(),
     onToggleUdpListening: () -> Unit = {}
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val clipboardManager = LocalClipboardManager.current
 
     var draftIp by remember { mutableStateOf(appliedIp) }
     var draftPort by remember { mutableStateOf(appliedPort.toString()) }
@@ -349,6 +354,71 @@ fun PoseViewerScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+
+                // JSON テレメトリ別枠表示（OSCポーズ骨には反映しない）
+                Surface(
+                    color = Color(0xFF10151D),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "JSON: ${rxDebug.jsonRxCount} | type: ${rxDebug.lastJsonType} | seq: ${rxDebug.lastJsonSeq}",
+                                color = if (rxDebug.jsonRxCount > 0L) Color(0xFF34D399) else Color(0xFF94A3B8),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    onClick = {
+                                        if (rxDebug.lastJsonPayload != "-") {
+                                            clipboardManager.setText(AnnotatedString(rxDebug.lastJsonPayload))
+                                        }
+                                    },
+                                    color = Color(0xFF1E293B),
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = "コピー",
+                                        color = Color(0xFF8BE9FD),
+                                        fontSize = 10.sp,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Surface(
+                                    onClick = onClearRxDebug,
+                                    color = Color(0xFF1E293B),
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = "クリア",
+                                        color = Color(0xFFFCA5A5),
+                                        fontSize = 10.sp,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = rxDebug.lastJsonPayload,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
 
