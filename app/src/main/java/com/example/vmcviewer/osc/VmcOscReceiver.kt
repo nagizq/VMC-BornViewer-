@@ -7,6 +7,7 @@ import com.example.vmcviewer.model.Vec3
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.SocketException
 import java.nio.ByteBuffer
@@ -14,7 +15,8 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
 class VmcOscReceiver(
-    private val onBoneUpdated: (BonePose, PacketLog, Long) -> Unit
+    private val onBoneUpdated: (BonePose, PacketLog, Long) -> Unit,
+    private val onRawPacket: (sender: String, byteCount: Int, errorReason: String, preview: String, nowMs: Long) -> Unit = { _, _, _, _, _ -> }
 ) {
     private val running = AtomicBoolean(false)
     private var socket: DatagramSocket? = null
@@ -32,7 +34,12 @@ class VmcOscReceiver(
                     val packet = DatagramPacket(buf, buf.size)
                     try {
                         ds.receive(packet)
-                        parsePacket(packet.data, packet.length, System.currentTimeMillis())
+                        val nowMs = System.currentTimeMillis()
+                        val sender = "${packet.address?.hostAddress ?: "?"}:${packet.port}"
+                        val length = packet.length
+                        val preview = buildPreview(packet.data, length)
+                        val err = parsePacket(packet.data, length, nowMs) ?: "-"
+                        onRawPacket(sender, length, err, preview, nowMs)
                     } catch (_: java.net.SocketTimeoutException) {
                     }
                 }
@@ -54,45 +61,84 @@ class VmcOscReceiver(
     private fun createSocket(port: Int, bindIp: String): DatagramSocket {
         val cleanIp = bindIp.trim()
         if (cleanIp.isEmpty() || cleanIp == "0.0.0.0") {
-            return DatagramSocket(port)
+            return DatagramSocket(null).apply {
+                reuseAddress = true
+                bind(InetSocketAddress(port))
+            }
         }
         return runCatching {
             val addr = InetAddress.getByName(cleanIp)
             val isLocalBindable = addr.isAnyLocalAddress ||
                 addr.isLoopbackAddress ||
                 NetworkInterface.getByInetAddress(addr) != null
-            if (isLocalBindable) DatagramSocket(port, addr) else DatagramSocket(port)
+            DatagramSocket(null).apply {
+                reuseAddress = true
+                if (isLocalBindable) bind(InetSocketAddress(addr, port)) else bind(InetSocketAddress(port))
+            }
         }.getOrElse {
-            DatagramSocket(port)
+            DatagramSocket(null).apply {
+                reuseAddress = true
+                bind(InetSocketAddress(port))
+            }
         }
     }
 
-    private fun parsePacket(data: ByteArray, length: Int, nowMs: Long) {
-        if (length < 8) return
+    private fun buildPreview(data: ByteArray, length: Int): String {
+        if (length <= 0) return "<empty>"
+        val asciiLen = minOf(length, 24)
+        val ascii = buildString(asciiLen) {
+            for (i in 0 until asciiLen) {
+                val b = data[i].toInt() and 0xFF
+                append(if (b in 0x20..0x7E) b.toChar() else '.')
+            }
+        }
+        val hexLen = minOf(length, 8)
+        val hex = buildString(hexLen * 2) {
+            for (i in 0 until hexLen) {
+                append("%02X".format(data[i].toInt() and 0xFF))
+            }
+        }
+        return "$ascii [$hex]"
+    }
+
+    private fun parsePacket(data: ByteArray, length: Int, nowMs: Long): String? {
+        if (length < 8) return "too_short(${length}B)"
+        if (data[0] == '{'.code.toByte()) return "non_osc(json)"
+
         val bb = ByteBuffer.wrap(data, 0, length).order(ByteOrder.BIG_ENDIAN)
-        val address = readOscString(bb) ?: return
+        val address = readOscString(bb) ?: return "osc_addr_invalid"
 
         if (address == "#bundle") {
-            if (bb.remaining() < 8) return
+            if (bb.remaining() < 8) return "bundle_truncated"
             bb.long
+            var updatedAny = false
+            var lastBundleErr: String? = null
             while (bb.remaining() >= 4) {
                 val elemSize = bb.int
-                if (elemSize <= 0 || elemSize > bb.remaining()) break
+                if (elemSize <= 0 || elemSize > bb.remaining()) {
+                    lastBundleErr = "bundle_elem_size"
+                    break
+                }
                 val start = bb.position()
                 val slice = ByteArray(elemSize)
                 bb.get(slice)
-                parsePacket(slice, slice.size, nowMs)
+                val elemErr = parsePacket(slice, slice.size, nowMs)
+                if (elemErr == null) {
+                    updatedAny = true
+                } else {
+                    lastBundleErr = elemErr
+                }
                 bb.position(start + elemSize)
             }
-            return
+            return if (updatedAny) null else (lastBundleErr ?: "bundle_empty")
         }
 
-        if (address != "/VMC/Ext/Bone/Pos") return
-        val typeTag = readOscString(bb) ?: return
-        if (!typeTag.startsWith(",sfffffff")) return
+        if (address != "/VMC/Ext/Bone/Pos") return "addr:$address"
+        val typeTag = readOscString(bb) ?: return "missing_typetag"
+        if (!typeTag.startsWith(",sfffffff")) return "typetag:$typeTag"
 
-        val boneName = readOscString(bb) ?: return
-        if (bb.remaining() < 28) return
+        val boneName = readOscString(bb) ?: return "missing_bone_name"
+        if (bb.remaining() < 28) return "payload_short(${bb.remaining()}B)"
 
         val px = bb.float
         val py = bb.float
@@ -114,6 +160,7 @@ class VmcOscReceiver(
             timestampMs = nowMs
         )
         onBoneUpdated(pose, log, nowMs)
+        return null
     }
 
     private fun readOscString(bb: ByteBuffer): String? {

@@ -79,6 +79,13 @@ data class PacketLog(
     val timestampMs: Long = 0L
 )
 
+data class RxDebugState(
+    val rxCount: Long = 0L,
+    val lastSender: String = "-",
+    val lastErr: String = "-",
+    val preview: String = "-"
+)
+
 /**
  * 将来の受信側プロファイル（プロトコル種別・カメラ/音声メモ等）へ拡張しやすいプリセットモデル
  */

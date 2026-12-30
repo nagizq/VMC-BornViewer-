@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
 
             var invertFlags by remember { mutableStateOf(InvertFlags()) }
             var lastLog by remember { mutableStateOf(PacketLog()) }
+            var rxDebug by remember { mutableStateOf(RxDebugState()) }
             var packetRateHz by remember { mutableFloatStateOf(0f) }
             val bones = remember { mutableStateMapOf<String, BonePose>() }
             val timestamps = remember { ArrayDeque<Long>() }
@@ -50,20 +51,39 @@ class MainActivity : ComponentActivity() {
                     summary = "待機中 ($appliedIp:$appliedPort)"
                 )
                 var lastUiStatusUpdateMs = 0L
-                val osc = VmcOscReceiver { pose, log, nowMs ->
-                    runOnUiThread {
-                        bones[pose.name] = pose
-                        timestamps.addLast(nowMs)
-                        while (timestamps.isNotEmpty() && nowMs - timestamps.first() > 1000L) {
-                            timestamps.removeFirst()
+                var lastRxUiUpdateMs = 0L
+                val osc = VmcOscReceiver(
+                    onBoneUpdated = { pose, log, nowMs ->
+                        runOnUiThread {
+                            bones[pose.name] = pose
+                            timestamps.addLast(nowMs)
+                            while (timestamps.isNotEmpty() && nowMs - timestamps.first() > 1000L) {
+                                timestamps.removeFirst()
+                            }
+                            if (nowMs - lastUiStatusUpdateMs >= 150L) {
+                                lastUiStatusUpdateMs = nowMs
+                                lastLog = log
+                                packetRateHz = timestamps.size.toFloat()
+                            }
                         }
-                        if (nowMs - lastUiStatusUpdateMs >= 150L) {
-                            lastUiStatusUpdateMs = nowMs
-                            lastLog = log
-                            packetRateHz = timestamps.size.toFloat()
+                    },
+                    onRawPacket = { sender, byteCount, errorReason, preview, nowMs ->
+                        runOnUiThread {
+                            val nextCount = rxDebug.rxCount + 1L
+                            if (errorReason != "-" || nowMs - lastRxUiUpdateMs >= 150L || nextCount == 1L) {
+                                lastRxUiUpdateMs = nowMs
+                                rxDebug = RxDebugState(
+                                    rxCount = nextCount,
+                                    lastSender = sender,
+                                    lastErr = errorReason,
+                                    preview = "${byteCount}B $preview"
+                                )
+                            } else {
+                                rxDebug = rxDebug.copy(rxCount = nextCount)
+                            }
                         }
                     }
-                }
+                )
                 osc.start(appliedPort, appliedIp)
                 receiver = osc
                 onDispose {
@@ -135,8 +155,10 @@ class MainActivity : ComponentActivity() {
                         address = "$appliedIp:$appliedPort",
                         summary = "リセット済み"
                     )
+                    rxDebug = RxDebugState()
                     packetRateHz = 0f
                 },
+                rxDebug = rxDebug,
                 udpState = udpState,
                 onToggleUdpListening = { udpViewModel.toggleListening() }
             )

@@ -52,6 +52,7 @@ fun PoseViewerScreen(
     invertFlags: InvertFlags,
     onInvertFlagsChange: (InvertFlags) -> Unit,
     onResetPose: () -> Unit,
+    rxDebug: RxDebugState = RxDebugState(),
     udpState: UdpReceiverUiState = UdpReceiverUiState(),
     onToggleUdpListening: () -> Unit = {}
 ) {
@@ -330,6 +331,20 @@ fun PoseViewerScreen(
                 Text(
                     text = "${lastLog.address} -> ${lastLog.summary}",
                     color = Color(0xFFCBD5E1),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "RX: ${rxDebug.rxCount} | From: ${rxDebug.lastSender} | Err: ${rxDebug.lastErr}",
+                    color = if (rxDebug.lastErr != "-") Color(0xFFFBBF24) else Color(0xFF94A3B8),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Preview: ${rxDebug.preview}",
+                    color = Color(0xFF94A3B8),
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
