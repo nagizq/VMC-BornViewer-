@@ -31,6 +31,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.vmcviewer.model.*
+import com.example.vmcviewer.network.UdpReceiverUiState
+import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -49,7 +51,9 @@ fun PoseViewerScreen(
     bones: Map<String, BonePose>,
     invertFlags: InvertFlags,
     onInvertFlagsChange: (InvertFlags) -> Unit,
-    onResetPose: () -> Unit
+    onResetPose: () -> Unit,
+    udpState: UdpReceiverUiState = UdpReceiverUiState(),
+    onToggleUdpListening: () -> Unit = {}
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -683,6 +687,82 @@ fun PoseViewerScreen(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
+                    }
+                }
+
+                // 5.5 軽量 UDP Pose JSON 受信ステータスオーバーレイ
+                val lastReceivedAt = udpState.lastPacket?.receivedAtMs
+                var nowTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(lastReceivedAt) {
+                    if (lastReceivedAt != null) {
+                        nowTickMs = System.currentTimeMillis()
+                        while (true) {
+                            delay(500L)
+                            nowTickMs = System.currentTimeMillis()
+                        }
+                    }
+                }
+                val elapsedText = if (lastReceivedAt == null) {
+                    "--"
+                } else {
+                    val diffMs = (nowTickMs - lastReceivedAt).coerceAtLeast(0L)
+                    if (diffMs < 10_000L) "%.1fs前".format(diffMs / 1000f) else "${diffMs / 1000L}s前"
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 10.dp, top = 38.dp),
+                    color = Color(0xFF0F172A).copy(alpha = 0.80f),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (udpState.isListening) "● Listening :${udpState.port}" else "○ Stopped :${udpState.port}",
+                                color = if (udpState.isListening) Color(0xFF34D399) else Color(0xFF94A3B8),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                            Surface(
+                                onClick = onToggleUdpListening,
+                                color = if (udpState.isListening) Color(0xFF7F1D1D).copy(alpha = 0.85f) else Color(0xFF1E3A8A).copy(alpha = 0.85f),
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    text = if (udpState.isListening) "停止" else "開始",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        val lastPkt = udpState.lastPacket
+                        Text(
+                            text = "Cnt:${udpState.packetCount} Seq:${lastPkt?.seq ?: "-"} KP:${lastPkt?.keypoints?.size ?: 0} ($elapsedText)",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 10.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        udpState.lastError?.let { err ->
+                            Text(
+                                text = "Err: $err",
+                                color = Color(0xFFF87171),
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 

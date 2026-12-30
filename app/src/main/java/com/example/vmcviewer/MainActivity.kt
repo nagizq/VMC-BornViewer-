@@ -3,20 +3,24 @@ package com.example.vmcviewer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.compose.runtime.*
 import com.example.vmcviewer.data.EndpointProfileStore
 import com.example.vmcviewer.model.*
 import com.example.vmcviewer.osc.VmcOscReceiver
+import com.example.vmcviewer.ui.PoseUdpViewModel
 import com.example.vmcviewer.ui.PoseViewerScreen
 
 class MainActivity : ComponentActivity() {
     private var receiver: VmcOscReceiver? = null
+    private val udpViewModel: PoseUdpViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val profileStore = EndpointProfileStore(applicationContext)
 
         setContent {
+            val udpState by udpViewModel.uiState.collectAsState()
             val initialProfiles = remember { profileStore.loadProfiles() }
             val initialActiveId = remember {
                 profileStore.loadActiveProfileId() ?: initialProfiles.firstOrNull()?.id
@@ -132,7 +136,9 @@ class MainActivity : ComponentActivity() {
                         summary = "リセット済み"
                     )
                     packetRateHz = 0f
-                }
+                },
+                udpState = udpState,
+                onToggleUdpListening = { udpViewModel.toggleListening() }
             )
         }
     }
