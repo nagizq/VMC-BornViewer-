@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.vmcviewer.model.*
 import com.example.vmcviewer.network.UdpReceiverUiState
+import com.example.vmcviewer.state.PoseFrameController
 import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
@@ -55,6 +56,7 @@ fun PoseViewerScreen(
     invertFlags: InvertFlags,
     onInvertFlagsChange: (InvertFlags) -> Unit,
     onResetPose: () -> Unit,
+    resetCameraNonce: Int = 0,
     rxDebug: RxDebugState = RxDebugState(),
     onClearRxDebug: () -> Unit = {},
     udpState: UdpReceiverUiState = UdpReceiverUiState(),
@@ -410,13 +412,28 @@ fun PoseViewerScreen(
                             }
                         }
                         Text(
-                            text = rxDebug.lastJsonPayload,
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 4,
+                            text = "Pose: seq=${rxDebug.lastPoseSeq} | kpt=${rxDebug.lastValidKpts}/${rxDebug.lastBoneKpts} | hips=${if (rxDebug.lastHipsValid) "OK" else "NG"} | bones=${rxDebug.lastAppliedBonesCount}",
+                            color = Color(0xFF93C5FD),
+                            fontSize = 10.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 32.dp, max = 140.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Text(
+                                text = rxDebug.lastJsonPayload,
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                fontFamily = FontFamily.Monospace,
+                                softWrap = true
+                            )
+                        }
                     }
                 }
             }
@@ -426,6 +443,14 @@ fun PoseViewerScreen(
         var cameraPitchDeg by remember { mutableFloatStateOf(16f) }
         var cameraZoom by remember { mutableFloatStateOf(1.0f) }
         val textMeasurer = rememberTextMeasurer()
+
+        LaunchedEffect(resetCameraNonce) {
+            if (resetCameraNonce > 0) {
+                cameraYawDeg = 0f
+                cameraPitchDeg = 16f
+                cameraZoom = 1.0f
+            }
+        }
 
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF141820))) {
             Box(
@@ -536,24 +561,9 @@ fun PoseViewerScreen(
                     val yTop = project(Vec3(0f, 0.85f, 0f))
                     drawLine(Color(0xFF22C55E).copy(alpha = 0.48f), yOrigin.offset, yTop.offset, strokeWidth = 2.0f, cap = StrokeCap.Round)
 
-                    // 2. 13ボーン姿勢計算 (applyInvert 経由)
-                    fun applyInvert(boneName: String): Quat {
-                        val mirroredName = if (invertFlags.mirrorLeftRight) {
-                            when {
-                                boneName.startsWith("Left") -> "Right" + boneName.removePrefix("Left")
-                                boneName.startsWith("Right") -> "Left" + boneName.removePrefix("Right")
-                                else -> boneName
-                            }
-                        } else boneName
-                        val src = bones[mirroredName] ?: bones[boneName] ?: return Quat()
-                        val r = src.rot
-                        return Quat(
-                            x = if (invertFlags.invertX) -r.x else r.x,
-                            y = if (invertFlags.invertY) -r.y else r.y,
-                            z = if (invertFlags.invertZ) -r.z else r.z,
-                            w = if (invertFlags.negateW) -r.w else r.w
-                        )
-                    }
+                    // 2. ボーン姿勢計算 (PoseFrameController.resolveBoneRotation 経由)
+                    fun applyInvert(boneName: String): Quat =
+                        PoseFrameController.resolveBoneRotation(boneName, bones, invertFlags)
 
                     val hipOffset = bones["Hips"]?.pos ?: Vec3()
                     val hipXRaw = if (invertFlags.mirrorLeftRight) -hipOffset.x else hipOffset.x
@@ -562,44 +572,53 @@ fun PoseViewerScreen(
                         y = (0.85f - hipOffset.y * 0.25f).coerceIn(0.45f, 1.25f),
                         z = 0f
                     )
-                    val qSpine = applyInvert("Spine").normalized()
+                    val qHips = applyInvert("Hips").normalized()
+                    val qSpine = (qHips * applyInvert("Spine")).normalized()
                     val spine = hip + qSpine.rotate(Vec3(0f, 0.24f, 0f))
                     val qChest = (qSpine * applyInvert("Chest")).normalized()
                     val chest = spine + qChest.rotate(Vec3(0f, 0.26f, 0f))
-                    val qHead = (qChest * applyInvert("Head")).normalized()
+                    val qHead = if (invertFlags.faceRollCorrectionEnabled) {
+                        (qChest * applyInvert("Head")).normalized()
+                    } else {
+                        qChest
+                    }
                     val head = chest + qHead.rotate(Vec3(0f, 0.28f, 0f))
 
-                    // 左腕 (LeftUpperArm, LeftLowerArm, LeftHand)
+                    // 左腕 (LeftUpperArm, LeftLowerArm, LeftHand) — Z成分を明示して斜め視点で肘の折れ方向を可視化
                     val lShoulder = chest + qChest.rotate(Vec3(-0.13f, 0f, 0f))
                     val qLUpper = (qChest * applyInvert("LeftUpperArm")).normalized()
-                    val lUpperEnd = lShoulder + qLUpper.rotate(Vec3(-0.27f, -0.14f, 0.04f))
+                    val lUpperEnd = lShoulder + qLUpper.rotate(Vec3(-0.27f, -0.14f, 0.05f))
                     val qLLower = (qLUpper * applyInvert("LeftLowerArm")).normalized()
-                    val lLowerEnd = lUpperEnd + qLLower.rotate(Vec3(-0.24f, -0.06f, 0.06f))
+                    val lLowerEnd = lUpperEnd + qLLower.rotate(Vec3(-0.24f, -0.05f, 0.12f))
                     val qLHand = (qLLower * applyInvert("LeftHand")).normalized()
-                    val lHandEnd = lLowerEnd + qLHand.rotate(Vec3(-0.12f, -0.02f, 0.03f))
+                    val lHandEnd = lLowerEnd + qLHand.rotate(Vec3(-0.12f, -0.02f, 0.04f))
 
                     // 右腕 (RightUpperArm, RightLowerArm, RightHand)
                     val rShoulder = chest + qChest.rotate(Vec3(0.13f, 0f, 0f))
                     val qRUpper = (qChest * applyInvert("RightUpperArm")).normalized()
-                    val rUpperEnd = rShoulder + qRUpper.rotate(Vec3(0.27f, -0.14f, 0.04f))
+                    val rUpperEnd = rShoulder + qRUpper.rotate(Vec3(0.27f, -0.14f, 0.05f))
                     val qRLower = (qRUpper * applyInvert("RightLowerArm")).normalized()
-                    val rLowerEnd = rUpperEnd + qRLower.rotate(Vec3(0.24f, -0.06f, 0.06f))
+                    val rLowerEnd = rUpperEnd + qRLower.rotate(Vec3(0.24f, -0.05f, 0.12f))
                     val qRHand = (qRLower * applyInvert("RightHand")).normalized()
-                    val rHandEnd = rLowerEnd + qRHand.rotate(Vec3(0.12f, -0.02f, 0.03f))
+                    val rHandEnd = rLowerEnd + qRHand.rotate(Vec3(0.12f, -0.02f, 0.04f))
 
-                    // 左脚 (LeftLowerLeg, LeftFoot)
-                    val lHip = hip + Vec3(-0.10f, 0f, 0f)
-                    val qLLeg = applyInvert("LeftLowerLeg").normalized()
-                    val lLowerLegEnd = lHip + qLLeg.rotate(Vec3(-0.04f, -0.42f, 0.02f))
-                    val qLFoot = (qLLeg * applyInvert("LeftFoot")).normalized()
-                    val lFootEnd = lLowerLegEnd + qLFoot.rotate(Vec3(-0.02f, -0.36f, 0.07f))
+                    // 左脚 (LeftUpperLeg, LeftLowerLeg, LeftFoot)
+                    val lHip = hip + qHips.rotate(Vec3(-0.10f, 0f, 0f))
+                    val qLUpperLeg = (qHips * applyInvert("LeftUpperLeg")).normalized()
+                    val lUpperLegEnd = lHip + qLUpperLeg.rotate(Vec3(-0.02f, -0.38f, 0.03f))
+                    val qLLowerLeg = (qLUpperLeg * applyInvert("LeftLowerLeg")).normalized()
+                    val lLowerLegEnd = lUpperLegEnd + qLLowerLeg.rotate(Vec3(-0.02f, -0.38f, -0.05f))
+                    val qLFoot = (qLLowerLeg * applyInvert("LeftFoot")).normalized()
+                    val lFootEnd = lLowerLegEnd + qLFoot.rotate(Vec3(0f, -0.06f, 0.12f))
 
-                    // 右脚 (RightLowerLeg, RightFoot)
-                    val rHip = hip + Vec3(0.10f, 0f, 0f)
-                    val qRLeg = applyInvert("RightLowerLeg").normalized()
-                    val rLowerLegEnd = rHip + qRLeg.rotate(Vec3(0.04f, -0.42f, 0.02f))
-                    val qRFoot = (qRLeg * applyInvert("RightFoot")).normalized()
-                    val rFootEnd = rLowerLegEnd + qRFoot.rotate(Vec3(0.02f, -0.36f, 0.07f))
+                    // 右脚 (RightUpperLeg, RightLowerLeg, RightFoot)
+                    val rHip = hip + qHips.rotate(Vec3(0.10f, 0f, 0f))
+                    val qRUpperLeg = (qHips * applyInvert("RightUpperLeg")).normalized()
+                    val rUpperLegEnd = rHip + qRUpperLeg.rotate(Vec3(0.02f, -0.38f, 0.03f))
+                    val qRLowerLeg = (qRUpperLeg * applyInvert("RightLowerLeg")).normalized()
+                    val rLowerLegEnd = rUpperLegEnd + qRLowerLeg.rotate(Vec3(0.02f, -0.38f, -0.05f))
+                    val qRFoot = (qRLowerLeg * applyInvert("RightFoot")).normalized()
+                    val rFootEnd = rLowerLegEnd + qRFoot.rotate(Vec3(0f, -0.06f, 0.12f))
 
                     // 3. Z-sort 描画リスト構築
                     val pHip = project(hip)
@@ -615,9 +634,11 @@ fun PoseViewerScreen(
                     val pRLower = project(rLowerEnd)
                     val pRHand = project(rHandEnd)
                     val pLHip = project(lHip)
+                    val pLUpperLeg = project(lUpperLegEnd)
                     val pLLowerLeg = project(lLowerLegEnd)
                     val pLFoot = project(lFootEnd)
                     val pRHip = project(rHip)
+                    val pRUpperLeg = project(rUpperLegEnd)
                     val pRLowerLeg = project(rLowerLegEnd)
                     val pRFoot = project(rFootEnd)
 
@@ -661,17 +682,21 @@ fun PoseViewerScreen(
 
                     // 左脚
                     addSeg(pHip, pLHip, Color(0xFF64748B), 0.7f)
-                    addSeg(pLHip, pLLowerLeg, Color(0xFF34D399))
-                    addSeg(pLLowerLeg, pLFoot, Color(0xFF6EE7B7), 0.8f)
-                    addJoint(pLLowerLeg, Color(0xFF34D399), 5f)
-                    addJoint(pLFoot, Color(0xFF6EE7B7), 4.5f)
+                    addSeg(pLHip, pLUpperLeg, Color(0xFF10B981))
+                    addSeg(pLUpperLeg, pLLowerLeg, Color(0xFF34D399), 0.85f)
+                    addSeg(pLLowerLeg, pLFoot, Color(0xFF6EE7B7), 0.75f)
+                    addJoint(pLUpperLeg, Color(0xFF10B981), 5f)
+                    addJoint(pLLowerLeg, Color(0xFF34D399), 4.5f)
+                    addJoint(pLFoot, Color(0xFF6EE7B7), 4f)
 
                     // 右脚
                     addSeg(pHip, pRHip, Color(0xFF64748B), 0.7f)
-                    addSeg(pRHip, pRLowerLeg, Color(0xFFA7F3D0))
-                    addSeg(pRLowerLeg, pRFoot, Color(0xFFD1FAE5), 0.8f)
-                    addJoint(pRLowerLeg, Color(0xFFA7F3D0), 5f)
-                    addJoint(pRFoot, Color(0xFFD1FAE5), 4.5f)
+                    addSeg(pRHip, pRUpperLeg, Color(0xFF6EE7B7))
+                    addSeg(pRUpperLeg, pRLowerLeg, Color(0xFFA7F3D0), 0.85f)
+                    addSeg(pRLowerLeg, pRFoot, Color(0xFFD1FAE5), 0.75f)
+                    addJoint(pRUpperLeg, Color(0xFF6EE7B7), 5f)
+                    addJoint(pRLowerLeg, Color(0xFFA7F3D0), 4.5f)
+                    addJoint(pRFoot, Color(0xFFD1FAE5), 4f)
 
                     primitives.sortedByDescending { it.depth }.forEach { item ->
                         when (item) {
@@ -892,11 +917,22 @@ fun PoseViewerScreen(
                         }
                         TextButton(
                             onClick = {
+                                cameraYawDeg = 40f
+                                cameraPitchDeg = 18f
+                                cameraZoom = 1.0f
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.height(26.dp)
+                        ) {
+                            Text("斜め40°", color = Color(0xFFFBBF24), fontSize = 11.sp)
+                        }
+                        TextButton(
+                            onClick = {
                                 cameraYawDeg = 0f
                                 cameraPitchDeg = 16f
                                 cameraZoom = 1.0f
                             },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                             modifier = Modifier.height(26.dp)
                         ) {
                             Text("正面リセット", color = Color(0xFF8BE9FD), fontSize = 11.sp)
@@ -914,6 +950,10 @@ fun PoseViewerScreen(
                 ToggleRow("Invert Z", invertFlags.invertZ) { onInvertFlagsChange(invertFlags.copy(invertZ = it)) }
                 ToggleRow("Negate W", invertFlags.negateW) { onInvertFlagsChange(invertFlags.copy(negateW = it)) }
                 ToggleRow("Mirror Left/Right", invertFlags.mirrorLeftRight) { onInvertFlagsChange(invertFlags.copy(mirrorLeftRight = it)) }
+                ToggleRow("Invert Hips 180°", invertFlags.invertHips180) { onInvertFlagsChange(invertFlags.copy(invertHips180 = it)) }
+                ToggleRow("Face Roll Correction (COCO 0-4)", invertFlags.faceRollCorrectionEnabled) {
+                    onInvertFlagsChange(invertFlags.copy(faceRollCorrectionEnabled = it))
+                }
             }
         }
     }

@@ -1,7 +1,10 @@
 package com.example.vmcviewer.model
 
+import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 data class Vec3(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f) {
@@ -16,6 +19,51 @@ data class Quat(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f, val w: 
         if (lenSq < 1e-8f) return Quat()
         val invLen = 1f / sqrt(lenSq)
         return Quat(x * invLen, y * invLen, z * invLen, w * invLen)
+    }
+
+    fun angularDistanceRad(other: Quat): Float {
+        val a = normalized()
+        val b = other.normalized()
+        val dot = kotlin.math.abs(a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w).coerceIn(0f, 1f)
+        return 2f * acos(dot)
+    }
+
+    fun slerp(target: Quat, t: Float): Quat {
+        val clampedT = t.coerceIn(0f, 1f)
+        val a = normalized()
+        val b0 = target.normalized()
+        var dot = a.x * b0.x + a.y * b0.y + a.z * b0.z + a.w * b0.w
+        var bx = b0.x
+        var by = b0.y
+        var bz = b0.z
+        var bw = b0.w
+        if (dot < 0f) {
+            dot = -dot
+            bx = -bx
+            by = -by
+            bz = -bz
+            bw = -bw
+        }
+        if (dot > 0.9995f) {
+            return Quat(
+                x = a.x + clampedT * (bx - a.x),
+                y = a.y + clampedT * (by - a.y),
+                z = a.z + clampedT * (bz - a.z),
+                w = a.w + clampedT * (bw - a.w)
+            ).normalized()
+        }
+        val theta0 = acos(dot.coerceIn(-1f, 1f))
+        val theta = theta0 * clampedT
+        val sinTheta = sin(theta)
+        val sinTheta0 = sin(theta0)
+        val s0 = cos(theta) - dot * sinTheta / sinTheta0
+        val s1 = sinTheta / sinTheta0
+        return Quat(
+            x = s0 * a.x + s1 * bx,
+            y = s0 * a.y + s1 * by,
+            z = s0 * a.z + s1 * bz,
+            w = s0 * a.w + s1 * bw
+        ).normalized()
     }
 
     operator fun times(other: Quat): Quat = Quat(
@@ -69,7 +117,9 @@ data class InvertFlags(
     val invertY: Boolean = false,
     val invertZ: Boolean = false,
     val negateW: Boolean = false,
-    val mirrorLeftRight: Boolean = false
+    val mirrorLeftRight: Boolean = false,
+    val invertHips180: Boolean = false,
+    val faceRollCorrectionEnabled: Boolean = false
 )
 
 data class PacketLog(
@@ -87,7 +137,12 @@ data class RxDebugState(
     val jsonRxCount: Long = 0L,
     val lastJsonType: String = "-",
     val lastJsonSeq: String = "-",
-    val lastJsonPayload: String = "-"
+    val lastJsonPayload: String = "-",
+    val lastPoseSeq: Long = 0L,
+    val lastValidKpts: Int = 0,
+    val lastBoneKpts: Int = 0,
+    val lastHipsValid: Boolean = false,
+    val lastAppliedBonesCount: Int = 0
 )
 
 /**

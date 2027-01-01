@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import com.example.vmcviewer.data.EndpointProfileStore
 import com.example.vmcviewer.model.*
 import com.example.vmcviewer.osc.VmcOscReceiver
+import com.example.vmcviewer.state.PoseFrameController
 import com.example.vmcviewer.ui.PoseUdpViewModel
 import com.example.vmcviewer.ui.PoseViewerScreen
 
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
             var appliedIp by remember { mutableStateOf(initialActive.hostIp) }
             var appliedPort by remember { mutableIntStateOf(initialActive.port) }
             var rebindNonce by remember { mutableIntStateOf(0) }
+            var resetCameraNonce by remember { mutableIntStateOf(0) }
 
             var invertFlags by remember { mutableStateOf(InvertFlags()) }
             var lastLog by remember { mutableStateOf(PacketLog()) }
@@ -41,6 +43,7 @@ class MainActivity : ComponentActivity() {
             var packetRateHz by remember { mutableFloatStateOf(0f) }
             val bones = remember { mutableStateMapOf<String, BonePose>() }
             val timestamps = remember { ArrayDeque<Long>() }
+            val poseController = remember { PoseFrameController() }
 
             DisposableEffect(appliedIp, appliedPort, rebindNonce) {
                 timestamps.clear()
@@ -77,7 +80,7 @@ class MainActivity : ComponentActivity() {
 
                             if (ev.isJson || ev.errorReason != "-" || ev.nowMs - lastRxUiUpdateMs >= 150L || nextCount == 1L) {
                                 lastRxUiUpdateMs = ev.nowMs
-                                rxDebug = RxDebugState(
+                                rxDebug = rxDebug.copy(
                                     rxCount = nextCount,
                                     lastSender = ev.sender,
                                     lastErr = ev.errorReason,
@@ -95,9 +98,16 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     },
-                    onPoseFrame = { frameBones, log, nowMs ->
+                    onPoseFrame = { frame, log, nowMs ->
                         runOnUiThread {
-                            frameBones.forEach { bones[it.name] = it }
+                            val appliedCount = poseController.applyDecodedFrame(frame, nowMs, bones)
+                            rxDebug = rxDebug.copy(
+                                lastPoseSeq = frame.seq,
+                                lastValidKpts = frame.validKpts,
+                                lastBoneKpts = frame.boneKpts,
+                                lastHipsValid = frame.hipsValid,
+                                lastAppliedBonesCount = appliedCount
+                            )
                             timestamps.addLast(nowMs)
                             while (timestamps.isNotEmpty() && nowMs - timestamps.first() > 1000L) {
                                 timestamps.removeFirst()
@@ -108,7 +118,8 @@ class MainActivity : ComponentActivity() {
                                 packetRateHz = timestamps.size.toFloat()
                             }
                         }
-                    }
+                    },
+                    faceRollCorrectionEnabledProvider = { invertFlags.faceRollCorrectionEnabled }
                 )
                 osc.start(appliedPort, appliedIp)
                 receiver = osc
@@ -176,14 +187,16 @@ class MainActivity : ComponentActivity() {
                 invertFlags = invertFlags,
                 onInvertFlagsChange = { invertFlags = it },
                 onResetPose = {
-                    bones.clear()
+                    poseController.reset(bones)
                     lastLog = PacketLog(
                         address = "$appliedIp:$appliedPort",
                         summary = "リセット済み"
                     )
                     rxDebug = RxDebugState()
                     packetRateHz = 0f
+                    resetCameraNonce++
                 },
+                resetCameraNonce = resetCameraNonce,
                 rxDebug = rxDebug,
                 onClearRxDebug = { rxDebug = RxDebugState() },
                 udpState = udpState,

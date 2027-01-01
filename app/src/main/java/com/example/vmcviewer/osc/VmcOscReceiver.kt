@@ -2,7 +2,6 @@ package com.example.vmcviewer.osc
 
 import com.example.vmcviewer.model.BonePose
 import com.example.vmcviewer.model.PacketLog
-import com.example.vmcviewer.model.PoseFrameJsonParser
 import com.example.vmcviewer.model.Quat
 import com.example.vmcviewer.model.Vec3
 import org.json.JSONObject
@@ -31,7 +30,8 @@ data class RawPacketEvent(
 class VmcOscReceiver(
     private val onBoneUpdated: (BonePose, PacketLog, Long) -> Unit,
     private val onRawPacket: (RawPacketEvent) -> Unit = {},
-    private val onPoseFrame: (List<BonePose>, PacketLog, Long) -> Unit = { _, _, _ -> }
+    private val onPoseFrame: (DecodedPoseFrame, PacketLog, Long) -> Unit = { _, _, _ -> },
+    private val faceRollCorrectionEnabledProvider: () -> Boolean = { false }
 ) {
     private val running = AtomicBoolean(false)
     private var socket: DatagramSocket? = null
@@ -95,14 +95,17 @@ class VmcOscReceiver(
             }
         }
         if (jsonType == "pose_frame") {
-            PoseFrameJsonParser.parse(rawText)?.let { frame ->
+            PoseFrameJsonDecoder.decode(
+                rawJson = rawText,
+                faceRollCorrectionEnabled = faceRollCorrectionEnabledProvider()
+            )?.let { frame ->
                 val log = PacketLog(
                     address = "pose_frame",
                     boneName = "seq:${frame.seq} (${frame.bones.size}b)",
-                    summary = "score=${frame.score} ok=true",
+                    summary = "score=${frame.score} kpt=${frame.validKpts}/${frame.boneKpts}",
                     timestampMs = nowMs
                 )
-                onPoseFrame(frame.bones, log, nowMs)
+                onPoseFrame(frame, log, nowMs)
             }
         }
         return RawPacketEvent(
@@ -114,7 +117,7 @@ class VmcOscReceiver(
             isJson = true,
             jsonType = jsonType,
             jsonSeq = jsonSeq,
-            jsonPayload = rawText.take(512)
+            jsonPayload = rawText
         )
     }
 
