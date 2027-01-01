@@ -106,7 +106,8 @@ class MainActivity : ComponentActivity() {
                                 lastValidKpts = frame.validKpts,
                                 lastBoneKpts = frame.boneKpts,
                                 lastHipsValid = frame.hipsValid,
-                                lastAppliedBonesCount = appliedCount
+                                lastAppliedBonesCount = appliedCount,
+                                isRestCalibrated = poseController.isRestCalibrated()
                             )
                             timestamps.addLast(nowMs)
                             while (timestamps.isNotEmpty() && nowMs - timestamps.first() > 1000L) {
@@ -196,9 +197,19 @@ class MainActivity : ComponentActivity() {
                     packetRateHz = 0f
                     resetCameraNonce++
                 },
+                onCaptureRestPose = {
+                    val ok = poseController.captureRestPose(System.currentTimeMillis(), bones)
+                    rxDebug = rxDebug.copy(isRestCalibrated = ok)
+                },
+                onClearRestPose = {
+                    poseController.clearRestPose(bones)
+                    rxDebug = rxDebug.copy(isRestCalibrated = false)
+                },
                 resetCameraNonce = resetCameraNonce,
                 rxDebug = rxDebug,
-                onClearRxDebug = { rxDebug = RxDebugState() },
+                onClearRxDebug = {
+                    rxDebug = RxDebugState(isRestCalibrated = poseController.isRestCalibrated())
+                },
                 udpState = udpState,
                 onToggleUdpListening = { udpViewModel.toggleListening() }
             )

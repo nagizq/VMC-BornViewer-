@@ -12,7 +12,8 @@ class PoseFrameController(
     private val slerpAlpha: Float = 0.38f,
     private val deadbandRad: Float = 0.021f, // ~1.2 deg
     private val hipsLerpAlpha: Float = 0.32f,
-    private val hipsDeadband: Float = 0.008f
+    private val hipsDeadband: Float = 0.008f,
+    private val restWindowMs: Long = 2000L
 ) {
     private data class TimedBone(
         val pose: BonePose,
@@ -20,8 +21,25 @@ class PoseFrameController(
     )
 
     private val boneStates = mutableMapOf<String, TimedBone>()
+    private val recentSamples = mutableMapOf<String, ArrayDeque<Pair<Long, Quat>>>()
+    private val restQuatMap = mutableMapOf<String, Quat>()
     private var lastValidHipsPos: Vec3 = Vec3()
     private var lastValidHipsMs: Long = 0L
+
+    fun isRestCalibrated(): Boolean = restQuatMap.isNotEmpty()
+
+    private fun applyRestOffset(boneName: String, rawRot: Quat): Quat {
+        val currentNorm = rawRot.normalized()
+        // Hips は Invert Hips 180° による正立維持を崩さないため基準オフセット対象外
+        if (boneName == "Hips") return currentNorm
+        val rest = restQuatMap[boneName] ?: return currentNorm
+        val rel = (rest.inverse() * currentNorm).normalized()
+        return if (rel.x.isFinite() && rel.y.isFinite() && rel.z.isFinite() && rel.w.isFinite()) {
+            rel
+        } else {
+            currentNorm
+        }
+    }
 
     fun applyDecodedFrame(
         frame: DecodedPoseFrame,
@@ -44,23 +62,30 @@ class PoseFrameController(
             lastValidHipsMs = nowMs
         }
 
-        // 2. 有効ボーンの SLERP 平滑化＋デッドバンド適用
+        // 2. 有効ボーンのサンプル蓄積・SLERP 平滑化＋デッドバンド・基準オフセット適用
         frame.bones.forEach { (boneName, incoming) ->
+            val normIncoming = incoming.rot.normalized()
+            val queue = recentSamples.getOrPut(boneName) { ArrayDeque() }
+            queue.addLast(nowMs to normIncoming)
+            while (queue.isNotEmpty() && nowMs - queue.first().first > restWindowMs) {
+                queue.removeFirst()
+            }
+
             val prev = boneStates[boneName]
             val smoothedRot = if (prev == null) {
-                incoming.rot.normalized()
+                normIncoming
             } else {
-                val dist = prev.pose.rot.angularDistanceRad(incoming.rot)
+                val dist = prev.pose.rot.angularDistanceRad(normIncoming)
                 if (dist < deadbandRad) {
                     prev.pose.rot
                 } else {
-                    prev.pose.rot.slerp(incoming.rot, slerpAlpha)
+                    prev.pose.rot.slerp(normIncoming, slerpAlpha)
                 }
             }
             val pos = if (boneName == "Hips") lastValidHipsPos else incoming.pos
-            val updatedPose = BonePose(name = boneName, pos = pos, rot = smoothedRot)
-            boneStates[boneName] = TimedBone(pose = updatedPose, lastValidMs = nowMs)
-            targetBones[boneName] = updatedPose
+            val rawPose = BonePose(name = boneName, pos = pos, rot = smoothedRot)
+            boneStates[boneName] = TimedBone(pose = rawPose, lastValidMs = nowMs)
+            targetBones[boneName] = rawPose.copy(rot = applyRestOffset(boneName, smoothedRot))
         }
 
         // 3. 欠損/無効ボーンは TTL 内保持、TTL 超過時は緩やかにニュートラルへ戻す
@@ -69,17 +94,17 @@ class PoseFrameController(
             if (frame.bones.containsKey(boneName)) continue
             val state = boneStates[boneName] ?: continue
             if (nowMs - state.lastValidMs <= ttlMs) {
-                val retained = if (boneName == "Hips") {
+                val retainedRaw = if (boneName == "Hips") {
                     state.pose.copy(pos = lastValidHipsPos)
                 } else {
                     state.pose
                 }
-                targetBones[boneName] = retained
+                targetBones[boneName] = retainedRaw.copy(rot = applyRestOffset(boneName, retainedRaw.rot))
             } else {
                 val decayedRot = state.pose.rot.slerp(Quat(), 0.12f)
-                val decayedPose = state.pose.copy(rot = decayedRot)
-                boneStates[boneName] = state.copy(pose = decayedPose)
-                targetBones[boneName] = decayedPose
+                val decayedRaw = state.pose.copy(rot = decayedRot)
+                boneStates[boneName] = state.copy(pose = decayedRaw)
+                targetBones[boneName] = decayedRaw.copy(rot = applyRestOffset(boneName, decayedRot))
             }
         }
 
@@ -91,8 +116,54 @@ class PoseFrameController(
         return frame.bones.size
     }
 
+    /**
+     * 直近 2 秒間（restWindowMs）の有効サンプルを SLERP 集約し、基準姿勢として保存する。
+     * サンプルが無い場合は現在の有効姿勢を使用する。
+     */
+    fun captureRestPose(
+        nowMs: Long = System.currentTimeMillis(),
+        targetBones: MutableMap<String, BonePose>
+    ): Boolean {
+        if (boneStates.isEmpty()) return false
+        restQuatMap.clear()
+
+        boneStates.forEach { (boneName, state) ->
+            if (boneName == "Hips") return@forEach
+            val queue = recentSamples[boneName]
+            while (queue != null && queue.isNotEmpty() && nowMs - queue.first().first > restWindowMs) {
+                queue.removeFirst()
+            }
+            val averaged = if (queue != null && queue.isNotEmpty()) {
+                var acc = queue.first().second.normalized()
+                var count = 1
+                val iter = queue.iterator()
+                iter.next() // skip first
+                while (iter.hasNext()) {
+                    count++
+                    val nextQ = iter.next().second.normalized()
+                    acc = acc.slerp(nextQ, 1f / count.toFloat())
+                }
+                acc
+            } else {
+                state.pose.rot.normalized()
+            }
+            restQuatMap[boneName] = averaged
+            targetBones[boneName] = state.pose.copy(rot = applyRestOffset(boneName, state.pose.rot))
+        }
+        return restQuatMap.isNotEmpty()
+    }
+
+    fun clearRestPose(targetBones: MutableMap<String, BonePose>) {
+        restQuatMap.clear()
+        boneStates.forEach { (boneName, state) ->
+            targetBones[boneName] = state.pose
+        }
+    }
+
     fun reset(targetBones: MutableMap<String, BonePose>) {
         boneStates.clear()
+        recentSamples.clear()
+        restQuatMap.clear()
         lastValidHipsPos = Vec3()
         lastValidHipsMs = 0L
         targetBones.clear()

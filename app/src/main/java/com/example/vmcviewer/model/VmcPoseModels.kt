@@ -66,6 +66,12 @@ data class Quat(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f, val w: 
         ).normalized()
     }
 
+    fun inverse(): Quat {
+        val n = normalized()
+        val inv = Quat(-n.x, -n.y, -n.z, n.w)
+        return if (inv.x.isFinite() && inv.y.isFinite() && inv.z.isFinite() && inv.w.isFinite()) inv else Quat()
+    }
+
     operator fun times(other: Quat): Quat = Quat(
         x = w * other.x + x * other.w + y * other.z - z * other.y,
         y = w * other.y - x * other.z + y * other.w + z * other.x,
@@ -142,7 +148,8 @@ data class RxDebugState(
     val lastValidKpts: Int = 0,
     val lastBoneKpts: Int = 0,
     val lastHipsValid: Boolean = false,
-    val lastAppliedBonesCount: Int = 0
+    val lastAppliedBonesCount: Int = 0,
+    val isRestCalibrated: Boolean = false
 )
 
 /**

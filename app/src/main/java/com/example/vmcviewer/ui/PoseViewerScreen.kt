@@ -56,6 +56,8 @@ fun PoseViewerScreen(
     invertFlags: InvertFlags,
     onInvertFlagsChange: (InvertFlags) -> Unit,
     onResetPose: () -> Unit,
+    onCaptureRestPose: () -> Unit = {},
+    onClearRestPose: () -> Unit = {},
     resetCameraNonce: Int = 0,
     rxDebug: RxDebugState = RxDebugState(),
     onClearRxDebug: () -> Unit = {},
@@ -243,6 +245,30 @@ fun PoseViewerScreen(
                     }
                 }
 
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            dismissFocusAndKeyboard()
+                            onCaptureRestPose()
+                        },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = if (rxDebug.isRestCalibrated) Color(0xFF065F46) else Color(0xFF1E293B),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("基準セット（ゼロ点）")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            dismissFocusAndKeyboard()
+                            onClearRestPose()
+                        },
+                        enabled = rxDebug.isRestCalibrated
+                    ) {
+                        Text("基準解除")
+                    }
+                }
+
                 // プリセット一覧（保存済みプロファイルを横スクロール選択）
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -412,8 +438,8 @@ fun PoseViewerScreen(
                             }
                         }
                         Text(
-                            text = "Pose: seq=${rxDebug.lastPoseSeq} | kpt=${rxDebug.lastValidKpts}/${rxDebug.lastBoneKpts} | hips=${if (rxDebug.lastHipsValid) "OK" else "NG"} | bones=${rxDebug.lastAppliedBonesCount}",
-                            color = Color(0xFF93C5FD),
+                            text = "Pose: seq=${rxDebug.lastPoseSeq} | kpt=${rxDebug.lastValidKpts}/${rxDebug.lastBoneKpts} | hips=${if (rxDebug.lastHipsValid) "OK" else "NG"} | bones=${rxDebug.lastAppliedBonesCount} | Rest: ${if (rxDebug.isRestCalibrated) "SET" else "OFF"}",
+                            color = if (rxDebug.isRestCalibrated) Color(0xFF34D399) else Color(0xFF93C5FD),
                             fontSize = 10.sp,
                             style = TextStyle(fontFeatureSettings = "tnum"),
                             maxLines = 1,
