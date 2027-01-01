@@ -100,14 +100,20 @@ class MainActivity : ComponentActivity() {
                     },
                     onPoseFrame = { frame, log, nowMs ->
                         runOnUiThread {
-                            val appliedCount = poseController.applyDecodedFrame(frame, nowMs, bones)
+                            val appliedCount = poseController.applyDecodedFrame(
+                                frame = frame,
+                                nowMs = nowMs,
+                                targetBones = bones,
+                                spikeLimiterEnabled = invertFlags.spikeLimiterEnabled
+                            )
                             rxDebug = rxDebug.copy(
                                 lastPoseSeq = frame.seq,
                                 lastValidKpts = frame.validKpts,
                                 lastBoneKpts = frame.boneKpts,
                                 lastHipsValid = frame.hipsValid,
                                 lastAppliedBonesCount = appliedCount,
-                                isRestCalibrated = poseController.isRestCalibrated()
+                                isRestCalibrated = poseController.isRestCalibrated(),
+                                spikeSuppressedCount = poseController.spikeSuppressedCount
                             )
                             timestamps.addLast(nowMs)
                             while (timestamps.isNotEmpty() && nowMs - timestamps.first() > 1000L) {

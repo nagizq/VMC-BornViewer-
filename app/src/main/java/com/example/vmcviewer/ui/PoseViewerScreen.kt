@@ -438,7 +438,7 @@ fun PoseViewerScreen(
                             }
                         }
                         Text(
-                            text = "Pose: seq=${rxDebug.lastPoseSeq} | kpt=${rxDebug.lastValidKpts}/${rxDebug.lastBoneKpts} | hips=${if (rxDebug.lastHipsValid) "OK" else "NG"} | bones=${rxDebug.lastAppliedBonesCount} | Rest: ${if (rxDebug.isRestCalibrated) "SET" else "OFF"}",
+                            text = "Pose: seq=${rxDebug.lastPoseSeq} | kpt=${rxDebug.lastValidKpts}/${rxDebug.lastBoneKpts} | hips=${if (rxDebug.lastHipsValid) "OK" else "NG"} | bones=${rxDebug.lastAppliedBonesCount} | Spk:${rxDebug.spikeSuppressedCount} | Rest: ${if (rxDebug.isRestCalibrated) "SET" else "OFF"}",
                             color = if (rxDebug.isRestCalibrated) Color(0xFF34D399) else Color(0xFF93C5FD),
                             fontSize = 10.sp,
                             style = TextStyle(fontFeatureSettings = "tnum"),
@@ -594,8 +594,10 @@ fun PoseViewerScreen(
                     val hipOffset = bones["Hips"]?.pos ?: Vec3()
                     val hipXRaw = if (invertFlags.mirrorLeftRight) -hipOffset.x else hipOffset.x
                     val hip = Vec3(
-                        x = (hipXRaw * 0.45f).coerceIn(-0.6f, 0.6f),
-                        y = (0.85f - hipOffset.y * 0.25f).coerceIn(0.45f, 1.25f),
+                        x = (hipXRaw * CoordinateBasis.HIPS_SCALE_X)
+                            .coerceIn(CoordinateBasis.HIPS_MIN_X, CoordinateBasis.HIPS_MAX_X),
+                        y = (CoordinateBasis.HIPS_BASE_Y - hipOffset.y * CoordinateBasis.HIPS_SCALE_Y)
+                            .coerceIn(CoordinateBasis.HIPS_MIN_Y, CoordinateBasis.HIPS_MAX_Y),
                         z = 0f
                     )
                     val qHips = applyInvert("Hips").normalized()
@@ -979,6 +981,9 @@ fun PoseViewerScreen(
                 ToggleRow("Invert Hips 180°", invertFlags.invertHips180) { onInvertFlagsChange(invertFlags.copy(invertHips180 = it)) }
                 ToggleRow("Face Roll Correction (COCO 0-4)", invertFlags.faceRollCorrectionEnabled) {
                     onInvertFlagsChange(invertFlags.copy(faceRollCorrectionEnabled = it))
+                }
+                ToggleRow("Spike Limiter (45°/frame)", invertFlags.spikeLimiterEnabled) {
+                    onInvertFlagsChange(invertFlags.copy(spikeLimiterEnabled = it))
                 }
             }
         }

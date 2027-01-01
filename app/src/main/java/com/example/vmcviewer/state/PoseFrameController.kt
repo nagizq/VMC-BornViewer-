@@ -13,18 +13,24 @@ class PoseFrameController(
     private val deadbandRad: Float = 0.021f, // ~1.2 deg
     private val hipsLerpAlpha: Float = 0.32f,
     private val hipsDeadband: Float = 0.008f,
-    private val restWindowMs: Long = 2000L
+    private val restWindowMs: Long = 2000L,
+    private val maxDeltaDeg: Float = 45f
 ) {
     private data class TimedBone(
         val pose: BonePose,
-        val lastValidMs: Long
+        val lastValidMs: Long,
+        val consecutiveSpikeCount: Int = 0
     )
 
+    private val maxDeltaRad: Float = Math.toRadians(maxDeltaDeg.toDouble()).toFloat()
     private val boneStates = mutableMapOf<String, TimedBone>()
     private val recentSamples = mutableMapOf<String, ArrayDeque<Pair<Long, Quat>>>()
     private val restQuatMap = mutableMapOf<String, Quat>()
     private var lastValidHipsPos: Vec3 = Vec3()
     private var lastValidHipsMs: Long = 0L
+
+    var spikeSuppressedCount: Long = 0L
+        private set
 
     fun isRestCalibrated(): Boolean = restQuatMap.isNotEmpty()
 
@@ -44,7 +50,8 @@ class PoseFrameController(
     fun applyDecodedFrame(
         frame: DecodedPoseFrame,
         nowMs: Long,
-        targetBones: MutableMap<String, BonePose>
+        targetBones: MutableMap<String, BonePose>,
+        spikeLimiterEnabled: Boolean = true
     ): Int {
         // 1. hips ルートオフセット更新（valid=false 時は TTL 内保持）
         if (frame.hipsValid && frame.hipsPos != null) {
@@ -62,29 +69,61 @@ class PoseFrameController(
             lastValidHipsMs = nowMs
         }
 
-        // 2. 有効ボーンのサンプル蓄積・SLERP 平滑化＋デッドバンド・基準オフセット適用
+        // 2. 有効ボーンの 1段スパイク制限・サンプル蓄積・SLERP 平滑化・基準オフセット適用
         frame.bones.forEach { (boneName, incoming) ->
             val normIncoming = incoming.rot.normalized()
-            val queue = recentSamples.getOrPut(boneName) { ArrayDeque() }
-            queue.addLast(nowMs to normIncoming)
-            while (queue.isNotEmpty() && nowMs - queue.first().first > restWindowMs) {
-                queue.removeFirst()
+            val prev = boneStates[boneName]
+
+            var nextConsecutiveSpike = 0
+            val targetForSlerp: Quat
+            if (spikeLimiterEnabled && prev != null) {
+                val rawDist = prev.pose.rot.angularDistanceRad(normIncoming)
+                if (rawDist > maxDeltaRad) {
+                    val streak = prev.consecutiveSpikeCount + 1
+                    if (streak < 2) {
+                        // 単発スパイク: 1フレーム最大変化角（maxDeltaRad）までに SLERP クランプ
+                        val clampFactor = (maxDeltaRad / rawDist).coerceIn(0.05f, 0.45f)
+                        targetForSlerp = prev.pose.rot.slerp(normIncoming, clampFactor)
+                        nextConsecutiveSpike = streak
+                        spikeSuppressedCount++
+                    } else {
+                        // 2フレーム連続で閾値超え: 実動作とみなして追従許可
+                        targetForSlerp = normIncoming
+                        nextConsecutiveSpike = 0
+                    }
+                } else {
+                    targetForSlerp = normIncoming
+                }
+            } else {
+                targetForSlerp = normIncoming
             }
 
-            val prev = boneStates[boneName]
+            // 単発スパイク時は基準サンプルを汚染しない
+            if (nextConsecutiveSpike == 0) {
+                val queue = recentSamples.getOrPut(boneName) { ArrayDeque() }
+                queue.addLast(nowMs to normIncoming)
+                while (queue.isNotEmpty() && nowMs - queue.first().first > restWindowMs) {
+                    queue.removeFirst()
+                }
+            }
+
             val smoothedRot = if (prev == null) {
-                normIncoming
+                targetForSlerp
             } else {
-                val dist = prev.pose.rot.angularDistanceRad(normIncoming)
+                val dist = prev.pose.rot.angularDistanceRad(targetForSlerp)
                 if (dist < deadbandRad) {
                     prev.pose.rot
                 } else {
-                    prev.pose.rot.slerp(normIncoming, slerpAlpha)
+                    prev.pose.rot.slerp(targetForSlerp, slerpAlpha)
                 }
             }
             val pos = if (boneName == "Hips") lastValidHipsPos else incoming.pos
             val rawPose = BonePose(name = boneName, pos = pos, rot = smoothedRot)
-            boneStates[boneName] = TimedBone(pose = rawPose, lastValidMs = nowMs)
+            boneStates[boneName] = TimedBone(
+                pose = rawPose,
+                lastValidMs = nowMs,
+                consecutiveSpikeCount = nextConsecutiveSpike
+            )
             targetBones[boneName] = rawPose.copy(rot = applyRestOffset(boneName, smoothedRot))
         }
 
@@ -103,7 +142,7 @@ class PoseFrameController(
             } else {
                 val decayedRot = state.pose.rot.slerp(Quat(), 0.12f)
                 val decayedRaw = state.pose.copy(rot = decayedRot)
-                boneStates[boneName] = state.copy(pose = decayedRaw)
+                boneStates[boneName] = state.copy(pose = decayedRaw, consecutiveSpikeCount = 0)
                 targetBones[boneName] = decayedRaw.copy(rot = applyRestOffset(boneName, decayedRot))
             }
         }
@@ -166,6 +205,7 @@ class PoseFrameController(
         restQuatMap.clear()
         lastValidHipsPos = Vec3()
         lastValidHipsMs = 0L
+        spikeSuppressedCount = 0L
         targetBones.clear()
     }
 

@@ -67,3 +67,18 @@
 - **UI 更新スロットル**: UDP受信（`bones` マップおよび 1秒ウィンドウ `timestamps` の更新）は毎パケット全件処理しつつ、`Rate`（pkt/s）および `Last:` の UI 状態更新を約 **150ms 間隔** で間引き、高頻度受信時の再描画負荷・チラつきを抑制
 - **等幅数字（`tnum`）**: `Rate` / ログ / カメラ数値表示に `fontFeatureSettings = "tnum"` と 1行省略（`TextOverflow.Ellipsis`）を適用し、桁数変化によるレイアウト揺れを防止
 
+---
+
+## 7. 軸変換基準・`restQuat`・1段スパイク制限の適用順
+1. **上流 `pose_frame` 受信**（`PoseFrameJsonDecoder`）
+   - `type == "pose_frame"` かつ `ok == true` のみ採用（`vision_probe` 等は非ポーズログへ分離）。
+   - COCO 0〜4（顔キーポイント）由来の推定を除外し、`q` を正規化。
+2. **軸変換基準（`CoordinateBasis`）＋ 1段スパイク制限・SLERP 平滑化**（`PoseFrameController`）
+   - `CoordinateBasis.CAMERA_2D_UPRIGHT`: `hips.cx / cy` を画面内へクランプ（`X: [-0.6, 0.6]`, `Y: [0.45, 1.25]`）し、`Hips` ±160〜180° 帯の折り返しは最短弧（`angularDistanceRad`）で扱う。
+   - **1段スパイク制限**（`spikeLimiterEnabled` 既定 ON, `maxDeltaDeg = 45°`）: 直前採用クォータニオンからの角距離が `45°` を超える単発フレームは SLERP 上限クランプで抑え（`Spk` カウント加算・基準サンプル非汚染）、2フレーム連続で閾値を超えた場合のみ実動作として追従許可する。その後デッドバンド＋SLERP 平滑化＋TTL（`2000ms`）保持を適用。
+3. **`restQuat` 相対適用**（`PoseFrameController.applyRestOffset`）
+   - 「基準セット（ゼロ点）」で直近2秒の球面平均を保存し、`inverse(restQuat) * smoothedRawRot` を適用（`Hips` は `Invert Hips 180°` 正立維持のため対象外）。
+4. **`InvertFlags` 適用**（`PoseFrameController.resolveBoneRotation`）
+   - `mirrorLeftRight` → `invertX / invertY / invertZ / negateW`＋正規化 → `invertHips180` の固定順で適用し、3D 描画へ渡す。
+
+

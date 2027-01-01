@@ -118,6 +118,20 @@ data class BonePose(
     val rot: Quat = Quat()
 )
 
+enum class CoordinateBasis(val label: String) {
+    CAMERA_2D_UPRIGHT("2D推論基準 (Hips 180°整合・画面クランプ)");
+
+    companion object {
+        const val HIPS_SCALE_X = 0.45f
+        const val HIPS_SCALE_Y = 0.25f
+        const val HIPS_MIN_X = -0.6f
+        const val HIPS_MAX_X = 0.6f
+        const val HIPS_BASE_Y = 0.85f
+        const val HIPS_MIN_Y = 0.45f
+        const val HIPS_MAX_Y = 1.25f
+    }
+}
+
 data class InvertFlags(
     val invertX: Boolean = false,
     val invertY: Boolean = false,
@@ -125,7 +139,9 @@ data class InvertFlags(
     val negateW: Boolean = false,
     val mirrorLeftRight: Boolean = false,
     val invertHips180: Boolean = false,
-    val faceRollCorrectionEnabled: Boolean = false
+    val faceRollCorrectionEnabled: Boolean = false,
+    val spikeLimiterEnabled: Boolean = true,
+    val coordinateBasis: CoordinateBasis = CoordinateBasis.CAMERA_2D_UPRIGHT
 )
 
 data class PacketLog(
@@ -149,7 +165,8 @@ data class RxDebugState(
     val lastBoneKpts: Int = 0,
     val lastHipsValid: Boolean = false,
     val lastAppliedBonesCount: Int = 0,
-    val isRestCalibrated: Boolean = false
+    val isRestCalibrated: Boolean = false,
+    val spikeSuppressedCount: Long = 0L
 )
 
 /**
