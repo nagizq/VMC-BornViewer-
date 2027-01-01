@@ -169,6 +169,15 @@ data class RxDebugState(
     val spikeSuppressedCount: Long = 0L
 )
 
+data class VmcTxStatus(
+    val txEnabled: Boolean = false,
+    val targetIp: String = "127.0.0.1",
+    val targetPort: Int = 39539,
+    val txPacketCount: Long = 0L,
+    val txRateHz: Float = 0f,
+    val lastError: String = "-"
+)
+
 /**
  * 将来の受信側プロファイル（プロトコル種別・カメラ/音声メモ等）へ拡張しやすいプリセットモデル
  */

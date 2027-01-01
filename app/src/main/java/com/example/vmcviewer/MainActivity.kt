@@ -8,12 +8,14 @@ import androidx.compose.runtime.*
 import com.example.vmcviewer.data.EndpointProfileStore
 import com.example.vmcviewer.model.*
 import com.example.vmcviewer.osc.VmcOscReceiver
+import com.example.vmcviewer.osc.VmcOscSender
 import com.example.vmcviewer.state.PoseFrameController
 import com.example.vmcviewer.ui.PoseUdpViewModel
 import com.example.vmcviewer.ui.PoseViewerScreen
 
 class MainActivity : ComponentActivity() {
     private var receiver: VmcOscReceiver? = null
+    private var sender: VmcOscSender? = null
     private val udpViewModel: PoseUdpViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,12 +32,32 @@ class MainActivity : ComponentActivity() {
                 initialProfiles.firstOrNull { it.id == initialActiveId } ?: initialProfiles.first()
             }
 
+            val initialTxProfiles = remember { profileStore.loadTxProfiles() }
+            val initialTxActiveId = remember {
+                profileStore.loadActiveTxProfileId() ?: initialTxProfiles.firstOrNull()?.id
+            }
+            val initialTxActive = remember {
+                initialTxProfiles.firstOrNull { it.id == initialTxActiveId } ?: initialTxProfiles.first()
+            }
+
             var profiles by remember { mutableStateOf(initialProfiles) }
             var activePresetId by remember { mutableStateOf<String?>(initialActive.id) }
             var appliedIp by remember { mutableStateOf(initialActive.hostIp) }
             var appliedPort by remember { mutableIntStateOf(initialActive.port) }
             var rebindNonce by remember { mutableIntStateOf(0) }
             var resetCameraNonce by remember { mutableIntStateOf(0) }
+
+            var txProfiles by remember { mutableStateOf(initialTxProfiles) }
+            var activeTxPresetId by remember { mutableStateOf<String?>(initialTxActive.id) }
+            var txStatus by remember {
+                mutableStateOf(
+                    VmcTxStatus(
+                        txEnabled = false,
+                        targetIp = initialTxActive.hostIp,
+                        targetPort = initialTxActive.port
+                    )
+                )
+            }
 
             var invertFlags by remember { mutableStateOf(InvertFlags()) }
             var lastLog by remember { mutableStateOf(PacketLog()) }
@@ -44,6 +66,17 @@ class MainActivity : ComponentActivity() {
             val bones = remember { mutableStateMapOf<String, BonePose>() }
             val timestamps = remember { ArrayDeque<Long>() }
             val poseController = remember { PoseFrameController() }
+
+            val oscSender = remember {
+                VmcOscSender { status ->
+                    runOnUiThread {
+                        txStatus = status
+                    }
+                }.also {
+                    it.configure(false, initialTxActive.hostIp, initialTxActive.port)
+                    sender = it
+                }
+            }
 
             DisposableEffect(appliedIp, appliedPort, rebindNonce) {
                 timestamps.clear()
@@ -106,6 +139,7 @@ class MainActivity : ComponentActivity() {
                                 targetBones = bones,
                                 spikeLimiterEnabled = invertFlags.spikeLimiterEnabled
                             )
+                            oscSender.sendPoseSnapshot(bones.toMap(), invertFlags)
                             rxDebug = rxDebug.copy(
                                 lastPoseSeq = frame.seq,
                                 lastValidKpts = frame.validKpts,
@@ -192,9 +226,13 @@ class MainActivity : ComponentActivity() {
                 lastLog = lastLog,
                 bones = bones,
                 invertFlags = invertFlags,
-                onInvertFlagsChange = { invertFlags = it },
+                onInvertFlagsChange = {
+                    invertFlags = it
+                    oscSender.sendPoseSnapshot(bones.toMap(), it)
+                },
                 onResetPose = {
                     poseController.reset(bones)
+                    oscSender.resetStats()
                     lastLog = PacketLog(
                         address = "$appliedIp:$appliedPort",
                         summary = "リセット済み"
@@ -206,10 +244,12 @@ class MainActivity : ComponentActivity() {
                 onCaptureRestPose = {
                     val ok = poseController.captureRestPose(System.currentTimeMillis(), bones)
                     rxDebug = rxDebug.copy(isRestCalibrated = ok)
+                    oscSender.sendPoseSnapshot(bones.toMap(), invertFlags)
                 },
                 onClearRestPose = {
                     poseController.clearRestPose(bones)
                     rxDebug = rxDebug.copy(isRestCalibrated = false)
+                    oscSender.sendPoseSnapshot(bones.toMap(), invertFlags)
                 },
                 resetCameraNonce = resetCameraNonce,
                 rxDebug = rxDebug,
@@ -217,13 +257,46 @@ class MainActivity : ComponentActivity() {
                     rxDebug = RxDebugState(isRestCalibrated = poseController.isRestCalibrated())
                 },
                 udpState = udpState,
-                onToggleUdpListening = { udpViewModel.toggleListening() }
+                onToggleUdpListening = { udpViewModel.toggleListening() },
+                txProfiles = txProfiles,
+                activeTxPresetId = activeTxPresetId,
+                txStatus = txStatus,
+                onSelectTxProfile = { profile ->
+                    activeTxPresetId = profile.id
+                    profileStore.saveActiveTxProfileId(profile.id)
+                    oscSender.configure(txStatus.txEnabled, profile.hostIp, profile.port)
+                },
+                onSaveTxProfile = { label, ip, port ->
+                    val cleanIp = ip.trim().ifEmpty { "127.0.0.1" }
+                    val updated = profileStore.upsertTxProfile(txProfiles, label, cleanIp, port)
+                    txProfiles = updated
+                    val target = updated.firstOrNull {
+                        it.port == port && it.hostIp == cleanIp &&
+                            (label.isBlank() || it.label.equals(label.trim(), ignoreCase = true))
+                    } ?: updated.firstOrNull { it.port == port && it.hostIp == cleanIp }
+                        ?: updated.last()
+                    activeTxPresetId = target.id
+                    profileStore.saveActiveTxProfileId(target.id)
+                    oscSender.configure(txStatus.txEnabled, target.hostIp, target.port)
+                },
+                onApplyTxTarget = { ip, port ->
+                    val cleanIp = ip.trim().ifEmpty { "127.0.0.1" }
+                    val matched = txProfiles.firstOrNull { it.hostIp == cleanIp && it.port == port }
+                    activeTxPresetId = matched?.id
+                    profileStore.saveActiveTxProfileId(activeTxPresetId)
+                    oscSender.configure(txStatus.txEnabled, cleanIp, port)
+                },
+                onToggleTxEnabled = { enabled, ip, port ->
+                    val cleanIp = ip.trim().ifEmpty { "127.0.0.1" }
+                    oscSender.configure(enabled, cleanIp, port)
+                }
             )
         }
     }
 
     override fun onDestroy() {
         receiver?.stop()
+        sender?.shutdown()
         super.onDestroy()
     }
 }

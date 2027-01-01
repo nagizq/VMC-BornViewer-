@@ -62,7 +62,14 @@ fun PoseViewerScreen(
     rxDebug: RxDebugState = RxDebugState(),
     onClearRxDebug: () -> Unit = {},
     udpState: UdpReceiverUiState = UdpReceiverUiState(),
-    onToggleUdpListening: () -> Unit = {}
+    onToggleUdpListening: () -> Unit = {},
+    txProfiles: List<EndpointProfile> = emptyList(),
+    activeTxPresetId: String? = null,
+    txStatus: VmcTxStatus = VmcTxStatus(),
+    onSelectTxProfile: (EndpointProfile) -> Unit = {},
+    onSaveTxProfile: (label: String, hostIp: String, port: Int) -> Unit = { _, _, _ -> },
+    onApplyTxTarget: (hostIp: String, port: Int) -> Unit = { _, _ -> },
+    onToggleTxEnabled: (enabled: Boolean, hostIp: String, port: Int) -> Unit = { _, _, _ -> }
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -985,6 +992,192 @@ fun PoseViewerScreen(
                 ToggleRow("Spike Limiter (45°/frame)", invertFlags.spikeLimiterEnabled) {
                     onInvertFlagsChange(invertFlags.copy(spikeLimiterEnabled = it))
                 }
+            }
+        }
+
+        // VMC 送信 (OSC /VMC/Ext/Bone/Pos) ブリッジ設定
+        var txDraftIp by remember { mutableStateOf(txStatus.targetIp) }
+        var txDraftPort by remember { mutableStateOf(txStatus.targetPort.toString()) }
+        var txLabelInput by remember { mutableStateOf("") }
+        var txValidationError by remember { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(txStatus.targetIp, txStatus.targetPort) {
+            txDraftIp = txStatus.targetIp
+            txDraftPort = txStatus.targetPort.toString()
+        }
+
+        fun validateTxDraft(): Pair<String, Int>? {
+            val cleanIp = txDraftIp.trim()
+            val parsedPort = txDraftPort.trim().toIntOrNull()
+            if (cleanIp.isEmpty()) {
+                txValidationError = "送信先 IP を入力してください"
+                return null
+            }
+            if (parsedPort == null || parsedPort !in 1024..65535) {
+                txValidationError = "送信先 Port は 1024〜65535 の範囲で入力してください"
+                return null
+            }
+            txValidationError = null
+            return cleanIp to parsedPort
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2029))) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "VMC 送信 (OSC /VMC/Ext/Bone/Pos)",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Switch(
+                        checked = txStatus.txEnabled,
+                        onCheckedChange = { wantEnable ->
+                            dismissFocusAndKeyboard()
+                            if (wantEnable) {
+                                val validated = validateTxDraft() ?: return@Switch
+                                val (cleanIp, parsedPort) = validated
+                                txDraftIp = cleanIp
+                                txDraftPort = parsedPort.toString()
+                                onToggleTxEnabled(true, cleanIp, parsedPort)
+                            } else {
+                                onToggleTxEnabled(false, txDraftIp.trim(), txDraftPort.trim().toIntOrNull() ?: txStatus.targetPort)
+                            }
+                        }
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = txDraftIp,
+                        onValueChange = {
+                            txDraftIp = it
+                            txValidationError = null
+                        },
+                        label = { Text("TX Target IP") },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White),
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1.4f)
+                    )
+                    OutlinedTextField(
+                        value = txDraftPort,
+                        onValueChange = {
+                            txDraftPort = it.filter { ch -> ch.isDigit() }
+                            txValidationError = null
+                        },
+                        label = { Text("TX Port") },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White),
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                txValidationError?.let { err ->
+                    Text(err, color = Color(0xFFF87171), style = MaterialTheme.typography.bodySmall)
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        dismissFocusAndKeyboard()
+                        val validated = validateTxDraft() ?: return@Button
+                        val (cleanIp, parsedPort) = validated
+                        txDraftIp = cleanIp
+                        txDraftPort = parsedPort.toString()
+                        onApplyTxTarget(cleanIp, parsedPort)
+                    }) {
+                        Text("送信先適用")
+                    }
+                    OutlinedButton(onClick = {
+                        dismissFocusAndKeyboard()
+                        val wantEnable = !txStatus.txEnabled
+                        if (wantEnable) {
+                            val validated = validateTxDraft() ?: return@OutlinedButton
+                            val (cleanIp, parsedPort) = validated
+                            txDraftIp = cleanIp
+                            txDraftPort = parsedPort.toString()
+                            onToggleTxEnabled(true, cleanIp, parsedPort)
+                        } else {
+                            onToggleTxEnabled(false, txDraftIp.trim(), txDraftPort.trim().toIntOrNull() ?: txStatus.targetPort)
+                        }
+                    }) {
+                        Text(if (txStatus.txEnabled) "TX 停止" else "TX 開始")
+                    }
+                }
+
+                if (txProfiles.isNotEmpty()) {
+                    Text(
+                        text = if (activeTxPresetId == null) "TX Presets (カスタム)" else "TX Presets",
+                        color = Color(0xFFE2E8F0),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        txProfiles.forEach { profile ->
+                            FilterChip(
+                                selected = profile.id == activeTxPresetId,
+                                onClick = {
+                                    dismissFocusAndKeyboard()
+                                    txValidationError = null
+                                    txDraftIp = profile.hostIp
+                                    txDraftPort = profile.port.toString()
+                                    onSelectTxProfile(profile)
+                                },
+                                label = { Text("${profile.label} :${profile.port}") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = Color(0xFF10151D),
+                                    labelColor = Color(0xFFE2E8F0),
+                                    selectedContainerColor = Color(0xFF059669),
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = txLabelInput,
+                        onValueChange = { txLabelInput = it },
+                        label = { Text("TX プリセット名") },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White),
+                        colors = fieldColors,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(onClick = {
+                        dismissFocusAndKeyboard()
+                        val validated = validateTxDraft() ?: return@Button
+                        val (cleanIp, parsedPort) = validated
+                        txDraftIp = cleanIp
+                        txDraftPort = parsedPort.toString()
+                        onSaveTxProfile(txLabelInput.trim(), cleanIp, parsedPort)
+                        txLabelInput = ""
+                    }) {
+                        Text("保存")
+                    }
+                }
+
+                Text(
+                    text = "TX: ${if (txStatus.txEnabled) "SENDING" else "STOPPED"} -> ${txStatus.targetIp}:${txStatus.targetPort} | Pkts:${txStatus.txPacketCount} | Rate:%5.1f pkt/s".format(txStatus.txRateHz),
+                    color = if (txStatus.txEnabled) Color(0xFF34D399) else Color(0xFF94A3B8),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "TX Err: ${txStatus.lastError}",
+                    color = if (txStatus.lastError != "-") Color(0xFFF87171) else Color(0xFF94A3B8),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
