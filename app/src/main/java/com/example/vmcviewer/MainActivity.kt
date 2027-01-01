@@ -94,6 +94,20 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
+                    },
+                    onPoseFrame = { frameBones, log, nowMs ->
+                        runOnUiThread {
+                            frameBones.forEach { bones[it.name] = it }
+                            timestamps.addLast(nowMs)
+                            while (timestamps.isNotEmpty() && nowMs - timestamps.first() > 1000L) {
+                                timestamps.removeFirst()
+                            }
+                            if (nowMs - lastUiStatusUpdateMs >= 150L) {
+                                lastUiStatusUpdateMs = nowMs
+                                lastLog = log
+                                packetRateHz = timestamps.size.toFloat()
+                            }
+                        }
                     }
                 )
                 osc.start(appliedPort, appliedIp)

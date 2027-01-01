@@ -2,6 +2,7 @@ package com.example.vmcviewer.osc
 
 import com.example.vmcviewer.model.BonePose
 import com.example.vmcviewer.model.PacketLog
+import com.example.vmcviewer.model.PoseFrameJsonParser
 import com.example.vmcviewer.model.Quat
 import com.example.vmcviewer.model.Vec3
 import org.json.JSONObject
@@ -29,7 +30,8 @@ data class RawPacketEvent(
 
 class VmcOscReceiver(
     private val onBoneUpdated: (BonePose, PacketLog, Long) -> Unit,
-    private val onRawPacket: (RawPacketEvent) -> Unit = {}
+    private val onRawPacket: (RawPacketEvent) -> Unit = {},
+    private val onPoseFrame: (List<BonePose>, PacketLog, Long) -> Unit = { _, _, _ -> }
 ) {
     private val running = AtomicBoolean(false)
     private var socket: DatagramSocket? = null
@@ -90,6 +92,17 @@ class VmcOscReceiver(
             jsonType = obj.optString("type", "").trim().ifEmpty { "-" }
             if (obj.has("seq")) {
                 jsonSeq = obj.opt("seq")?.toString() ?: "-"
+            }
+        }
+        if (jsonType == "pose_frame") {
+            PoseFrameJsonParser.parse(rawText)?.let { frame ->
+                val log = PacketLog(
+                    address = "pose_frame",
+                    boneName = "seq:${frame.seq} (${frame.bones.size}b)",
+                    summary = "score=${frame.score} ok=true",
+                    timestampMs = nowMs
+                )
+                onPoseFrame(frame.bones, log, nowMs)
             }
         }
         return RawPacketEvent(

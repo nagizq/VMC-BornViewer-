@@ -555,7 +555,13 @@ fun PoseViewerScreen(
                         )
                     }
 
-                    val hip = Vec3(0f, 0.85f, 0f)
+                    val hipOffset = bones["Hips"]?.pos ?: Vec3()
+                    val hipXRaw = if (invertFlags.mirrorLeftRight) -hipOffset.x else hipOffset.x
+                    val hip = Vec3(
+                        x = (hipXRaw * 0.45f).coerceIn(-0.6f, 0.6f),
+                        y = (0.85f - hipOffset.y * 0.25f).coerceIn(0.45f, 1.25f),
+                        z = 0f
+                    )
                     val qSpine = applyInvert("Spine").normalized()
                     val spine = hip + qSpine.rotate(Vec3(0f, 0.24f, 0f))
                     val qChest = (qSpine * applyInvert("Chest")).normalized()
