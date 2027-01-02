@@ -2,6 +2,7 @@ package com.example.vmcviewer.data
 
 import android.content.Context
 import com.example.vmcviewer.model.EndpointProfile
+import com.example.vmcviewer.model.InvertFlags
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -180,6 +181,39 @@ class EndpointProfileStore(context: Context) {
         }.apply()
     }
 
+    fun loadInvertFlags(): InvertFlags {
+        val raw = prefs.getString(KEY_INVERT_FLAGS, null) ?: return InvertFlags()
+        return runCatching {
+            val obj = JSONObject(raw)
+            InvertFlags(
+                invertX = obj.optBoolean("invertX", false),
+                invertY = obj.optBoolean("invertY", false),
+                invertZ = obj.optBoolean("invertZ", false),
+                negateW = obj.optBoolean("negateW", false),
+                mirrorLeftRight = obj.optBoolean("mirrorLeftRight", false),
+                invertHips180 = obj.optBoolean("invertHips180", false),
+                stabilizeHipsRoll = obj.optBoolean("stabilizeHipsRoll", true),
+                faceRollCorrectionEnabled = obj.optBoolean("faceRollCorrectionEnabled", false),
+                spikeLimiterEnabled = obj.optBoolean("spikeLimiterEnabled", true)
+            )
+        }.getOrElse { InvertFlags() }
+    }
+
+    fun saveInvertFlags(flags: InvertFlags) {
+        val obj = JSONObject().apply {
+            put("invertX", flags.invertX)
+            put("invertY", flags.invertY)
+            put("invertZ", flags.invertZ)
+            put("negateW", flags.negateW)
+            put("mirrorLeftRight", flags.mirrorLeftRight)
+            put("invertHips180", flags.invertHips180)
+            put("stabilizeHipsRoll", flags.stabilizeHipsRoll)
+            put("faceRollCorrectionEnabled", flags.faceRollCorrectionEnabled)
+            put("spikeLimiterEnabled", flags.spikeLimiterEnabled)
+        }
+        prefs.edit().putString(KEY_INVERT_FLAGS, obj.toString()).apply()
+    }
+
     private fun defaultSeedProfiles(): List<EndpointProfile> = listOf(
         EndpointProfile(
             id = "seed-vmc-default",
@@ -221,5 +255,6 @@ class EndpointProfileStore(context: Context) {
         private const val KEY_ACTIVE_ID = "active_profile_id"
         private const val KEY_TX_PROFILES = "tx_profiles_json"
         private const val KEY_TX_ACTIVE_ID = "tx_active_profile_id"
+        private const val KEY_INVERT_FLAGS = "invert_flags_json"
     }
 }

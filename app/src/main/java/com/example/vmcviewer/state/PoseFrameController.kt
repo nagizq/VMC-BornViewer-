@@ -9,10 +9,10 @@ import kotlin.math.abs
 
 class PoseFrameController(
     private val ttlMs: Long = 2000L,
-    private val slerpAlpha: Float = 0.38f,
-    private val deadbandRad: Float = 0.021f, // ~1.2 deg
-    private val hipsLerpAlpha: Float = 0.32f,
-    private val hipsDeadband: Float = 0.008f,
+    private val slerpAlpha: Float = 0.48f,
+    private val deadbandRad: Float = 0.026f, // ~1.5 deg
+    private val hipsLerpAlpha: Float = 0.40f,
+    private val hipsDeadband: Float = 0.010f,
     private val restWindowMs: Long = 2000L,
     private val maxDeltaDeg: Float = 45f
 ) {
@@ -69,12 +69,14 @@ class PoseFrameController(
             lastValidHipsMs = nowMs
         }
 
-        // 2. 有効ボーンの 1段スパイク制限・サンプル蓄積・SLERP 平滑化・基準オフセット適用
+        // 2. 有効ボーンの最短弧連続化・1段スパイク制限・SLERP 平滑化・基準オフセット適用
         frame.bones.forEach { (boneName, incoming) ->
-            val normIncoming = incoming.rot.normalized()
             val prev = boneStates[boneName]
+            val rawNorm = incoming.rot.normalized()
+            val normIncoming = if (prev != null) rawNorm.ensureSameHemisphere(prev.pose.rot) else rawNorm
 
             var nextConsecutiveSpike = 0
+            var isSingleSpikeClamped = false
             val targetForSlerp: Quat
             if (spikeLimiterEnabled && prev != null) {
                 val rawDist = prev.pose.rot.angularDistanceRad(normIncoming)
@@ -82,9 +84,10 @@ class PoseFrameController(
                     val streak = prev.consecutiveSpikeCount + 1
                     if (streak < 2) {
                         // 単発スパイク: 1フレーム最大変化角（maxDeltaRad）までに SLERP クランプ
-                        val clampFactor = (maxDeltaRad / rawDist).coerceIn(0.05f, 0.45f)
+                        val clampFactor = (maxDeltaRad / rawDist).coerceIn(0.08f, 0.40f)
                         targetForSlerp = prev.pose.rot.slerp(normIncoming, clampFactor)
                         nextConsecutiveSpike = streak
+                        isSingleSpikeClamped = true
                         spikeSuppressedCount++
                     } else {
                         // 2フレーム連続で閾値超え: 実動作とみなして追従許可
@@ -108,6 +111,9 @@ class PoseFrameController(
             }
 
             val smoothedRot = if (prev == null) {
+                targetForSlerp
+            } else if (isSingleSpikeClamped) {
+                // スパイク時は二重減衰させずクランプ済みターゲットを採用
                 targetForSlerp
             } else {
                 val dist = prev.pose.rot.angularDistanceRad(targetForSlerp)
@@ -211,12 +217,15 @@ class PoseFrameController(
 
     companion object {
         private val ROT_Z_180 = Quat(0f, 0f, 1f, 0f)
+        private const val HALF_PI_RAD = (Math.PI / 2.0).toFloat()
+        private const val HIPS_MAX_TILT_RAD = 0.1745f // ~10 deg
 
         /**
          * InvertFlags 適用順:
          * 1. mirrorLeftRight（左右ボーン名の入れ替え参照）
          * 2. invertX / invertY / invertZ / negateW（符号反転＋正規化）
          * 3. invertHips180（Hips の 180° Z回転補正）
+         * 4. stabilizeHipsRoll（Hips 折り返し帯の揺れ減衰＆±10°クランプ）
          */
         fun resolveBoneRotation(
             boneName: String,
@@ -241,8 +250,21 @@ class PoseFrameController(
                 w = if (invertFlags.negateW) -r.w else r.w
             ).normalized()
 
-            if (invertFlags.invertHips180 && boneName == "Hips") {
-                q = (q * ROT_Z_180).normalized()
+            if (boneName == "Hips") {
+                if (invertFlags.invertHips180) {
+                    q = (q * ROT_Z_180).normalized()
+                }
+                if (invertFlags.stabilizeHipsRoll) {
+                    val identity = Quat()
+                    val pole = if (q.angularDistanceRad(identity) <= HALF_PI_RAD) identity else ROT_Z_180
+                    val damped = pole.slerp(q, 0.22f)
+                    val tilt = pole.angularDistanceRad(damped)
+                    q = if (tilt > HIPS_MAX_TILT_RAD && tilt > 1e-4f) {
+                        pole.slerp(damped, HIPS_MAX_TILT_RAD / tilt)
+                    } else {
+                        damped
+                    }
+                }
             }
             return q
         }

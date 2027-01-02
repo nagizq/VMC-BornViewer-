@@ -608,7 +608,8 @@ fun PoseViewerScreen(
                         z = 0f
                     )
                     val qHips = applyInvert("Hips").normalized()
-                    val qSpine = (qHips * applyInvert("Spine")).normalized()
+                    val qRoot = if (invertFlags.stabilizeHipsRoll) Quat() else qHips
+                    val qSpine = (qRoot * applyInvert("Spine")).normalized()
                     val spine = hip + qSpine.rotate(Vec3(0f, 0.24f, 0f))
                     val qChest = (qSpine * applyInvert("Chest")).normalized()
                     val chest = spine + qChest.rotate(Vec3(0f, 0.26f, 0f))
@@ -638,8 +639,8 @@ fun PoseViewerScreen(
                     val rHandEnd = rLowerEnd + qRHand.rotate(Vec3(0.12f, -0.02f, 0.04f))
 
                     // 左脚 (LeftUpperLeg, LeftLowerLeg, LeftFoot)
-                    val lHip = hip + qHips.rotate(Vec3(-0.10f, 0f, 0f))
-                    val qLUpperLeg = (qHips * applyInvert("LeftUpperLeg")).normalized()
+                    val lHip = hip + qRoot.rotate(Vec3(-0.10f, 0f, 0f))
+                    val qLUpperLeg = (qRoot * applyInvert("LeftUpperLeg")).normalized()
                     val lUpperLegEnd = lHip + qLUpperLeg.rotate(Vec3(-0.02f, -0.38f, 0.03f))
                     val qLLowerLeg = (qLUpperLeg * applyInvert("LeftLowerLeg")).normalized()
                     val lLowerLegEnd = lUpperLegEnd + qLLowerLeg.rotate(Vec3(-0.02f, -0.38f, -0.05f))
@@ -647,8 +648,8 @@ fun PoseViewerScreen(
                     val lFootEnd = lLowerLegEnd + qLFoot.rotate(Vec3(0f, -0.06f, 0.12f))
 
                     // 右脚 (RightUpperLeg, RightLowerLeg, RightFoot)
-                    val rHip = hip + qHips.rotate(Vec3(0.10f, 0f, 0f))
-                    val qRUpperLeg = (qHips * applyInvert("RightUpperLeg")).normalized()
+                    val rHip = hip + qRoot.rotate(Vec3(0.10f, 0f, 0f))
+                    val qRUpperLeg = (qRoot * applyInvert("RightUpperLeg")).normalized()
                     val rUpperLegEnd = rHip + qRUpperLeg.rotate(Vec3(0.02f, -0.38f, 0.03f))
                     val qRLowerLeg = (qRUpperLeg * applyInvert("RightLowerLeg")).normalized()
                     val rLowerLegEnd = rUpperLegEnd + qRLowerLeg.rotate(Vec3(0.02f, -0.38f, -0.05f))
@@ -980,12 +981,83 @@ fun PoseViewerScreen(
         Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2029))) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("符号反転テスト (Invert Flags)", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AssistChip(
+                        onClick = {
+                            onInvertFlagsChange(
+                                invertFlags.copy(
+                                    invertX = false,
+                                    invertY = false,
+                                    invertZ = false,
+                                    negateW = false,
+                                    mirrorLeftRight = false,
+                                    invertHips180 = true,
+                                    stabilizeHipsRoll = true,
+                                    spikeLimiterEnabled = true
+                                )
+                            )
+                        },
+                        label = { Text("標準 (H180+安定)") },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = Color(0xFF10151D),
+                            labelColor = Color(0xFF8BE9FD)
+                        )
+                    )
+                    AssistChip(
+                        onClick = {
+                            onInvertFlagsChange(
+                                invertFlags.copy(
+                                    invertX = true,
+                                    invertY = false,
+                                    invertZ = true,
+                                    negateW = false,
+                                    mirrorLeftRight = true,
+                                    invertHips180 = true,
+                                    stabilizeHipsRoll = true,
+                                    spikeLimiterEnabled = true
+                                )
+                            )
+                        },
+                        label = { Text("実機基準 (X+Z+Mir+H180)") },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = Color(0xFF10151D),
+                            labelColor = Color(0xFF34D399)
+                        )
+                    )
+                    AssistChip(
+                        onClick = {
+                            onInvertFlagsChange(
+                                invertFlags.copy(
+                                    invertX = false,
+                                    invertY = false,
+                                    invertZ = false,
+                                    negateW = false,
+                                    mirrorLeftRight = false,
+                                    invertHips180 = false,
+                                    stabilizeHipsRoll = true,
+                                    spikeLimiterEnabled = true
+                                )
+                            )
+                        },
+                        label = { Text("反転全OFF") },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = Color(0xFF10151D),
+                            labelColor = Color(0xFFCBD5E1)
+                        )
+                    )
+                }
                 ToggleRow("Invert X", invertFlags.invertX) { onInvertFlagsChange(invertFlags.copy(invertX = it)) }
                 ToggleRow("Invert Y", invertFlags.invertY) { onInvertFlagsChange(invertFlags.copy(invertY = it)) }
                 ToggleRow("Invert Z", invertFlags.invertZ) { onInvertFlagsChange(invertFlags.copy(invertZ = it)) }
                 ToggleRow("Negate W", invertFlags.negateW) { onInvertFlagsChange(invertFlags.copy(negateW = it)) }
                 ToggleRow("Mirror Left/Right", invertFlags.mirrorLeftRight) { onInvertFlagsChange(invertFlags.copy(mirrorLeftRight = it)) }
                 ToggleRow("Invert Hips 180°", invertFlags.invertHips180) { onInvertFlagsChange(invertFlags.copy(invertHips180 = it)) }
+                ToggleRow("Stabilize Hips Roll (体幹伝播抑制)", invertFlags.stabilizeHipsRoll) {
+                    onInvertFlagsChange(invertFlags.copy(stabilizeHipsRoll = it))
+                }
                 ToggleRow("Face Roll Correction (COCO 0-4)", invertFlags.faceRollCorrectionEnabled) {
                     onInvertFlagsChange(invertFlags.copy(faceRollCorrectionEnabled = it))
                 }

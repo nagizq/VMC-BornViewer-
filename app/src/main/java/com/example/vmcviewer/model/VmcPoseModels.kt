@@ -72,6 +72,11 @@ data class Quat(val x: Float = 0f, val y: Float = 0f, val z: Float = 0f, val w: 
         return if (inv.x.isFinite() && inv.y.isFinite() && inv.z.isFinite() && inv.w.isFinite()) inv else Quat()
     }
 
+    fun ensureSameHemisphere(reference: Quat): Quat {
+        val dot = x * reference.x + y * reference.y + z * reference.z + w * reference.w
+        return if (dot < 0f) Quat(-x, -y, -z, -w) else this
+    }
+
     operator fun times(other: Quat): Quat = Quat(
         x = w * other.x + x * other.w + y * other.z - z * other.y,
         y = w * other.y - x * other.z + y * other.w + z * other.x,
@@ -139,6 +144,7 @@ data class InvertFlags(
     val negateW: Boolean = false,
     val mirrorLeftRight: Boolean = false,
     val invertHips180: Boolean = false,
+    val stabilizeHipsRoll: Boolean = true,
     val faceRollCorrectionEnabled: Boolean = false,
     val spikeLimiterEnabled: Boolean = true,
     val coordinateBasis: CoordinateBasis = CoordinateBasis.CAMERA_2D_UPRIGHT

@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            var invertFlags by remember { mutableStateOf(InvertFlags()) }
+            var invertFlags by remember { mutableStateOf(profileStore.loadInvertFlags()) }
             var lastLog by remember { mutableStateOf(PacketLog()) }
             var rxDebug by remember { mutableStateOf(RxDebugState()) }
             var packetRateHz by remember { mutableFloatStateOf(0f) }
@@ -228,6 +228,7 @@ class MainActivity : ComponentActivity() {
                 invertFlags = invertFlags,
                 onInvertFlagsChange = {
                     invertFlags = it
+                    profileStore.saveInvertFlags(it)
                     oscSender.sendPoseSnapshot(bones.toMap(), it)
                 },
                 onResetPose = {
