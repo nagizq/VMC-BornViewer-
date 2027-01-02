@@ -206,10 +206,8 @@ class VmcOscSender(
             "RightHand",
             "LeftUpperLeg",
             "LeftLowerLeg",
-            "LeftFoot",
             "RightUpperLeg",
-            "RightLowerLeg",
-            "RightFoot"
+            "RightLowerLeg"
         )
     }
 }

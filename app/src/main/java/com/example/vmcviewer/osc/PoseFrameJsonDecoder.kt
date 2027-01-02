@@ -45,9 +45,7 @@ object PoseFrameJsonDecoder {
         "LeftShin" to "LeftLowerLeg",
         "RightShin" to "RightLowerLeg",
         "LeftKnee" to "LeftLowerLeg",
-        "RightKnee" to "RightLowerLeg",
-        "LeftFoot" to "LeftFoot",
-        "RightFoot" to "RightFoot"
+        "RightKnee" to "RightLowerLeg"
     )
 
     private val EXCLUDED_FACE_KEYS: Set<String> = setOf(

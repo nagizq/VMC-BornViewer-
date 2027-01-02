@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -475,6 +476,7 @@ fun PoseViewerScreen(
         var cameraYawDeg by remember { mutableFloatStateOf(0f) }
         var cameraPitchDeg by remember { mutableFloatStateOf(16f) }
         var cameraZoom by remember { mutableFloatStateOf(1.0f) }
+        var colliderConfig by remember { mutableStateOf(ColliderConfig()) }
         val textMeasurer = rememberTextMeasurer()
 
         LaunchedEffect(resetCameraNonce) {
@@ -620,41 +622,37 @@ fun PoseViewerScreen(
                     }
                     val head = chest + qHead.rotate(Vec3(0f, 0.28f, 0f))
 
-                    // 左腕 (LeftUpperArm, LeftLowerArm, LeftHand) — Z成分を明示して斜め視点で肘の折れ方向を可視化
+                    // 左腕 (LeftUpperArm, LeftLowerArm, LeftHand) — 気をつけ基準で閉じやすく、Z成分で肘の折れ方向を可視化
                     val lShoulder = chest + qChest.rotate(Vec3(-0.13f, 0f, 0f))
                     val qLUpper = (qChest * applyInvert("LeftUpperArm")).normalized()
-                    val lUpperEnd = lShoulder + qLUpper.rotate(Vec3(-0.27f, -0.14f, 0.05f))
+                    val lUpperEnd = lShoulder + qLUpper.rotate(Vec3(-0.08f, -0.27f, 0.03f))
                     val qLLower = (qLUpper * applyInvert("LeftLowerArm")).normalized()
-                    val lLowerEnd = lUpperEnd + qLLower.rotate(Vec3(-0.24f, -0.05f, 0.12f))
+                    val lLowerEnd = lUpperEnd + qLLower.rotate(Vec3(-0.03f, -0.23f, 0.08f))
                     val qLHand = (qLLower * applyInvert("LeftHand")).normalized()
-                    val lHandEnd = lLowerEnd + qLHand.rotate(Vec3(-0.12f, -0.02f, 0.04f))
+                    val lHandEnd = lLowerEnd + qLHand.rotate(Vec3(-0.01f, -0.10f, 0.03f))
 
                     // 右腕 (RightUpperArm, RightLowerArm, RightHand)
                     val rShoulder = chest + qChest.rotate(Vec3(0.13f, 0f, 0f))
                     val qRUpper = (qChest * applyInvert("RightUpperArm")).normalized()
-                    val rUpperEnd = rShoulder + qRUpper.rotate(Vec3(0.27f, -0.14f, 0.05f))
+                    val rUpperEnd = rShoulder + qRUpper.rotate(Vec3(0.08f, -0.27f, 0.03f))
                     val qRLower = (qRUpper * applyInvert("RightLowerArm")).normalized()
-                    val rLowerEnd = rUpperEnd + qRLower.rotate(Vec3(0.24f, -0.05f, 0.12f))
+                    val rLowerEnd = rUpperEnd + qRLower.rotate(Vec3(0.03f, -0.23f, 0.08f))
                     val qRHand = (qRLower * applyInvert("RightHand")).normalized()
-                    val rHandEnd = rLowerEnd + qRHand.rotate(Vec3(0.12f, -0.02f, 0.04f))
+                    val rHandEnd = rLowerEnd + qRHand.rotate(Vec3(0.01f, -0.10f, 0.03f))
 
-                    // 左脚 (LeftUpperLeg, LeftLowerLeg, LeftFoot)
+                    // 左脚 (Hips -> LeftUpperLeg -> LeftLowerLeg)
                     val lHip = hip + qRoot.rotate(Vec3(-0.10f, 0f, 0f))
                     val qLUpperLeg = (qRoot * applyInvert("LeftUpperLeg")).normalized()
                     val lUpperLegEnd = lHip + qLUpperLeg.rotate(Vec3(-0.02f, -0.38f, 0.03f))
                     val qLLowerLeg = (qLUpperLeg * applyInvert("LeftLowerLeg")).normalized()
                     val lLowerLegEnd = lUpperLegEnd + qLLowerLeg.rotate(Vec3(-0.02f, -0.38f, -0.05f))
-                    val qLFoot = (qLLowerLeg * applyInvert("LeftFoot")).normalized()
-                    val lFootEnd = lLowerLegEnd + qLFoot.rotate(Vec3(0f, -0.06f, 0.12f))
 
-                    // 右脚 (RightUpperLeg, RightLowerLeg, RightFoot)
+                    // 右脚 (Hips -> RightUpperLeg -> RightLowerLeg)
                     val rHip = hip + qRoot.rotate(Vec3(0.10f, 0f, 0f))
                     val qRUpperLeg = (qRoot * applyInvert("RightUpperLeg")).normalized()
                     val rUpperLegEnd = rHip + qRUpperLeg.rotate(Vec3(0.02f, -0.38f, 0.03f))
                     val qRLowerLeg = (qRUpperLeg * applyInvert("RightLowerLeg")).normalized()
                     val rLowerLegEnd = rUpperLegEnd + qRLowerLeg.rotate(Vec3(0.02f, -0.38f, -0.05f))
-                    val qRFoot = (qRLowerLeg * applyInvert("RightFoot")).normalized()
-                    val rFootEnd = rLowerLegEnd + qRFoot.rotate(Vec3(0f, -0.06f, 0.12f))
 
                     // 3. Z-sort 描画リスト構築
                     val pHip = project(hip)
@@ -672,11 +670,9 @@ fun PoseViewerScreen(
                     val pLHip = project(lHip)
                     val pLUpperLeg = project(lUpperLegEnd)
                     val pLLowerLeg = project(lLowerLegEnd)
-                    val pLFoot = project(lFootEnd)
                     val pRHip = project(rHip)
                     val pRUpperLeg = project(rUpperLegEnd)
                     val pRLowerLeg = project(rLowerLegEnd)
-                    val pRFoot = project(rFootEnd)
 
                     val baseStroke = 10f
                     val primitives = mutableListOf<DrawPrimitive>()
@@ -716,23 +712,68 @@ fun PoseViewerScreen(
                     addJoint(pRLower, Color(0xFFF9A8D4), 4.5f)
                     addJoint(pRHand, Color(0xFFFBCFE8), 4f)
 
-                    // 左脚
+                    // 左脚 (Hips -> LeftUpperLeg -> LeftLowerLeg)
                     addSeg(pHip, pLHip, Color(0xFF64748B), 0.7f)
                     addSeg(pLHip, pLUpperLeg, Color(0xFF10B981))
                     addSeg(pLUpperLeg, pLLowerLeg, Color(0xFF34D399), 0.85f)
-                    addSeg(pLLowerLeg, pLFoot, Color(0xFF6EE7B7), 0.75f)
                     addJoint(pLUpperLeg, Color(0xFF10B981), 5f)
                     addJoint(pLLowerLeg, Color(0xFF34D399), 4.5f)
-                    addJoint(pLFoot, Color(0xFF6EE7B7), 4f)
 
-                    // 右脚
+                    // 右脚 (Hips -> RightUpperLeg -> RightLowerLeg)
                     addSeg(pHip, pRHip, Color(0xFF64748B), 0.7f)
                     addSeg(pRHip, pRUpperLeg, Color(0xFF6EE7B7))
                     addSeg(pRUpperLeg, pRLowerLeg, Color(0xFFA7F3D0), 0.85f)
-                    addSeg(pRLowerLeg, pRFoot, Color(0xFFD1FAE5), 0.75f)
                     addJoint(pRUpperLeg, Color(0xFF6EE7B7), 5f)
                     addJoint(pRLowerLeg, Color(0xFFA7F3D0), 4.5f)
-                    addJoint(pRFoot, Color(0xFFD1FAE5), 4f)
+
+                    // 3.5 ボーン追従コライダー（胴体 + 腕）と接触判定
+                    var leftArmColliding = false
+                    var rightArmColliding = false
+                    if (colliderConfig.enabled) {
+                        val torsoOffset = Vec3(colliderConfig.offsetX, colliderConfig.offsetY, colliderConfig.offsetZ)
+                        val torsoA = hip + torsoOffset
+                        val torsoMid = spine + torsoOffset
+                        val torsoB = chest + torsoOffset
+                        val hitThreshold = colliderConfig.torsoRadius + colliderConfig.armRadius
+
+                        val lDist = minOf(
+                            segmentDistance3D(lShoulder, lUpperEnd, torsoA, torsoB),
+                            segmentDistance3D(lUpperEnd, lLowerEnd, torsoA, torsoB)
+                        )
+                        val rDist = minOf(
+                            segmentDistance3D(rShoulder, rUpperEnd, torsoA, torsoB),
+                            segmentDistance3D(rUpperEnd, rLowerEnd, torsoA, torsoB)
+                        )
+                        leftArmColliding = lDist <= hitThreshold
+                        rightArmColliding = rDist <= hitThreshold
+                        val torsoHit = leftArmColliding || rightArmColliding
+
+                        val torsoColor = if (torsoHit) Color(0xFFEF4444) else Color(0xFF38BDF8)
+                        val lArmColColor = if (leftArmColliding) Color(0xFFF97316) else Color(0xFF94A3B8)
+                        val rArmColColor = if (rightArmColliding) Color(0xFFF97316) else Color(0xFF94A3B8)
+
+                        fun addCollider(worldPos: Vec3, worldRadius: Float, color: Color, hit: Boolean) {
+                            val pt = project(worldPos)
+                            val pxRadius = (worldRadius * focalScale / pt.depth).coerceAtLeast(4f)
+                            primitives.add(
+                                DrawPrimitive.ColliderSphere(
+                                    pt = pt,
+                                    pxRadius = pxRadius,
+                                    color = color,
+                                    isHit = hit
+                                )
+                            )
+                        }
+
+                        addCollider(torsoA, colliderConfig.torsoRadius, torsoColor, torsoHit)
+                        addCollider(torsoMid, colliderConfig.torsoRadius, torsoColor, torsoHit)
+                        addCollider(torsoB, colliderConfig.torsoRadius, torsoColor, torsoHit)
+
+                        addCollider(lUpperEnd, colliderConfig.armRadius, lArmColColor, leftArmColliding)
+                        addCollider(lLowerEnd, colliderConfig.armRadius, lArmColColor, leftArmColliding)
+                        addCollider(rUpperEnd, colliderConfig.armRadius, rArmColColor, rightArmColliding)
+                        addCollider(rLowerEnd, colliderConfig.armRadius, rArmColColor, rightArmColliding)
+                    }
 
                     primitives.sortedByDescending { it.depth }.forEach { item ->
                         when (item) {
@@ -754,7 +795,36 @@ fun PoseViewerScreen(
                                     center = item.pt.offset
                                 )
                             }
+                            is DrawPrimitive.ColliderSphere -> {
+                                val fillAlpha = if (item.isHit) 0.34f else 0.14f
+                                val strokeAlpha = if (item.isHit) 0.92f else 0.55f
+                                drawCircle(
+                                    color = item.color.copy(alpha = fillAlpha),
+                                    radius = item.pxRadius,
+                                    center = item.pt.offset
+                                )
+                                drawCircle(
+                                    color = item.color.copy(alpha = strokeAlpha),
+                                    radius = item.pxRadius,
+                                    center = item.pt.offset,
+                                    style = Stroke(width = if (item.isHit) 2.5f else 1.5f)
+                                )
+                            }
                         }
+                    }
+
+                    if (colliderConfig.enabled) {
+                        val hitAny = leftArmColliding || rightArmColliding
+                        drawText(
+                            textMeasurer = textMeasurer,
+                            text = if (hitAny) "COL: 接触あり" else "COL: なし",
+                            topLeft = Offset(10.dp.toPx(), size.height - 52.dp.toPx()),
+                            style = TextStyle(
+                                color = if (hitAny) Color(0xFFF87171) else Color(0xFF94A3B8),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
                     }
 
                     // 4. 右上 XYZ 軸ギズモ (X=赤, Y=緑, Z=青)
@@ -1058,11 +1128,69 @@ fun PoseViewerScreen(
                 ToggleRow("Stabilize Hips Roll (体幹伝播抑制)", invertFlags.stabilizeHipsRoll) {
                     onInvertFlagsChange(invertFlags.copy(stabilizeHipsRoll = it))
                 }
+                ToggleRow("Arm Adduction Z Invert (腕閉じ反転修正)", invertFlags.armAdductionZInvert) {
+                    onInvertFlagsChange(invertFlags.copy(armAdductionZInvert = it))
+                }
+                ToggleRow("UpperArm Twist Suppress (上腕ひねり抑制)", invertFlags.suppressUpperArmTwist) {
+                    onInvertFlagsChange(invertFlags.copy(suppressUpperArmTwist = it))
+                }
+                ToggleRow("Forearm Forward Bias (肘・前腕 前方バイアス)", invertFlags.forearmForwardBias) {
+                    onInvertFlagsChange(invertFlags.copy(forearmForwardBias = it))
+                }
                 ToggleRow("Face Roll Correction (COCO 0-4)", invertFlags.faceRollCorrectionEnabled) {
                     onInvertFlagsChange(invertFlags.copy(faceRollCorrectionEnabled = it))
                 }
                 ToggleRow("Spike Limiter (45°/frame)", invertFlags.spikeLimiterEnabled) {
                     onInvertFlagsChange(invertFlags.copy(spikeLimiterEnabled = it))
+                }
+            }
+        }
+
+        // コライダー可視化・パラメータ調整 (x, y, z, r)
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2029))) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "コライダー可視化・判定 (x, y, z, r)",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = { colliderConfig = ColliderConfig(enabled = colliderConfig.enabled) },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                        ) {
+                            Text("初期値", color = Color(0xFF8BE9FD), fontSize = 12.sp)
+                        }
+                        Switch(
+                            checked = colliderConfig.enabled,
+                            onCheckedChange = { colliderConfig = colliderConfig.copy(enabled = it) }
+                        )
+                    }
+                }
+                if (colliderConfig.enabled) {
+                    ColliderSliderRow("Offset X", colliderConfig.offsetX, -0.30f..0.30f) {
+                        colliderConfig = colliderConfig.copy(offsetX = it)
+                    }
+                    ColliderSliderRow("Offset Y", colliderConfig.offsetY, -0.30f..0.30f) {
+                        colliderConfig = colliderConfig.copy(offsetY = it)
+                    }
+                    ColliderSliderRow("Offset Z", colliderConfig.offsetZ, -0.30f..0.30f) {
+                        colliderConfig = colliderConfig.copy(offsetZ = it)
+                    }
+                    ColliderSliderRow("Torso R", colliderConfig.torsoRadius, 0.06f..0.30f) {
+                        colliderConfig = colliderConfig.copy(torsoRadius = it)
+                    }
+                    ColliderSliderRow("Arm R", colliderConfig.armRadius, 0.03f..0.15f) {
+                        colliderConfig = colliderConfig.copy(armRadius = it)
+                    }
                 }
             }
         }
@@ -1263,6 +1391,75 @@ private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean
     }
 }
 
+@Composable
+private fun ColliderSliderRow(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "%-8s %+.2f".format(label, value),
+            color = Color(0xFFCBD5E1),
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            modifier = Modifier.width(96.dp)
+        )
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+private fun segmentDistance3D(p1: Vec3, q1: Vec3, p2: Vec3, q2: Vec3): Float {
+    val d1 = q1 - p1
+    val d2 = q2 - p2
+    val r = p1 - p2
+    val a = d1.x * d1.x + d1.y * d1.y + d1.z * d1.z
+    val e = d2.x * d2.x + d2.y * d2.y + d2.z * d2.z
+    val f = d2.x * r.x + d2.y * r.y + d2.z * r.z
+    val eps = 1e-6f
+
+    var s: Float
+    var t: Float
+    if (a <= eps && e <= eps) {
+        s = 0f
+        t = 0f
+    } else if (a <= eps) {
+        s = 0f
+        t = (f / e).coerceIn(0f, 1f)
+    } else {
+        val c = d1.x * r.x + d1.y * r.y + d1.z * r.z
+        if (e <= eps) {
+            t = 0f
+            s = (-c / a).coerceIn(0f, 1f)
+        } else {
+            val b = d1.x * d2.x + d1.y * d2.y + d1.z * d2.z
+            val denom = a * e - b * b
+            s = if (denom != 0f) ((b * f - c * e) / denom).coerceIn(0f, 1f) else 0f
+            t = (b * s + f) / e
+            if (t < 0f) {
+                t = 0f
+                s = (-c / a).coerceIn(0f, 1f)
+            } else if (t > 1f) {
+                t = 1f
+                s = ((b - c) / a).coerceIn(0f, 1f)
+            }
+        }
+    }
+    val c1 = p1 + d1 * s
+    val c2 = p2 + d2 * t
+    val diff = c1 - c2
+    return kotlin.math.sqrt(diff.x * diff.x + diff.y * diff.y + diff.z * diff.z)
+}
+
 private data class ProjectedPoint(
     val offset: Offset,
     val depth: Float,
@@ -1283,6 +1480,13 @@ private sealed class DrawPrimitive(val depth: Float) {
         val pt: ProjectedPoint,
         val color: Color,
         val baseRadius: Float
+    ) : DrawPrimitive(pt.depth)
+
+    class ColliderSphere(
+        val pt: ProjectedPoint,
+        val pxRadius: Float,
+        val color: Color,
+        val isHit: Boolean
     ) : DrawPrimitive(pt.depth)
 }
 

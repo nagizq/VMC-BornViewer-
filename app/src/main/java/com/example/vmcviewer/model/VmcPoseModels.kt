@@ -145,9 +145,21 @@ data class InvertFlags(
     val mirrorLeftRight: Boolean = false,
     val invertHips180: Boolean = false,
     val stabilizeHipsRoll: Boolean = true,
+    val armAdductionZInvert: Boolean = true,
+    val suppressUpperArmTwist: Boolean = true,
+    val forearmForwardBias: Boolean = true,
     val faceRollCorrectionEnabled: Boolean = false,
     val spikeLimiterEnabled: Boolean = true,
     val coordinateBasis: CoordinateBasis = CoordinateBasis.CAMERA_2D_UPRIGHT
+)
+
+data class ColliderConfig(
+    val enabled: Boolean = true,
+    val offsetX: Float = 0f,
+    val offsetY: Float = 0f,
+    val offsetZ: Float = 0f,
+    val torsoRadius: Float = 0.16f,
+    val armRadius: Float = 0.065f
 )
 
 data class PacketLog(

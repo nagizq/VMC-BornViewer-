@@ -193,6 +193,9 @@ class EndpointProfileStore(context: Context) {
                 mirrorLeftRight = obj.optBoolean("mirrorLeftRight", false),
                 invertHips180 = obj.optBoolean("invertHips180", false),
                 stabilizeHipsRoll = obj.optBoolean("stabilizeHipsRoll", true),
+                armAdductionZInvert = obj.optBoolean("armAdductionZInvert", true),
+                suppressUpperArmTwist = obj.optBoolean("suppressUpperArmTwist", true),
+                forearmForwardBias = obj.optBoolean("forearmForwardBias", true),
                 faceRollCorrectionEnabled = obj.optBoolean("faceRollCorrectionEnabled", false),
                 spikeLimiterEnabled = obj.optBoolean("spikeLimiterEnabled", true)
             )
@@ -208,6 +211,9 @@ class EndpointProfileStore(context: Context) {
             put("mirrorLeftRight", flags.mirrorLeftRight)
             put("invertHips180", flags.invertHips180)
             put("stabilizeHipsRoll", flags.stabilizeHipsRoll)
+            put("armAdductionZInvert", flags.armAdductionZInvert)
+            put("suppressUpperArmTwist", flags.suppressUpperArmTwist)
+            put("forearmForwardBias", flags.forearmForwardBias)
             put("faceRollCorrectionEnabled", flags.faceRollCorrectionEnabled)
             put("spikeLimiterEnabled", flags.spikeLimiterEnabled)
         }

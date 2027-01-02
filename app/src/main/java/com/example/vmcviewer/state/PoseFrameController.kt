@@ -219,13 +219,17 @@ class PoseFrameController(
         private val ROT_Z_180 = Quat(0f, 0f, 1f, 0f)
         private const val HALF_PI_RAD = (Math.PI / 2.0).toFloat()
         private const val HIPS_MAX_TILT_RAD = 0.1745f // ~10 deg
+        private const val UPPER_ARM_TWIST_DAMP = 0.15f
+        // 前腕を前方（+Z: お腹/カメラ側）へ約12°傾けるバイアス (sin(6°)=0.1045, cos(6°)=0.9945)
+        private val LEFT_FOREARM_FORWARD_BIAS = Quat(0f, -0.1045f, 0f, 0.9945f)
+        private val RIGHT_FOREARM_FORWARD_BIAS = Quat(0f, 0.1045f, 0f, 0.9945f)
 
         /**
          * InvertFlags 適用順:
          * 1. mirrorLeftRight（左右ボーン名の入れ替え参照）
          * 2. invertX / invertY / invertZ / negateW（符号反転＋正規化）
-         * 3. invertHips180（Hips の 180° Z回転補正）
-         * 4. stabilizeHipsRoll（Hips 折り返し帯の揺れ減衰＆±10°クランプ）
+         * 3. Hips: invertHips180 → stabilizeHipsRoll（±10°クランプ）
+         * 4. Arm: armAdductionZInvert → UpperArm twist抑制 → Forearm前方バイアス
          */
         fun resolveBoneRotation(
             boneName: String,
@@ -266,6 +270,24 @@ class PoseFrameController(
                     }
                 }
             }
+
+            val isArmBone = boneName == "LeftUpperArm" || boneName == "RightUpperArm" ||
+                boneName == "LeftLowerArm" || boneName == "RightLowerArm"
+            if (isArmBone && invertFlags.armAdductionZInvert) {
+                q = Quat(q.x, q.y, -q.z, q.w).normalized()
+            }
+
+            if ((boneName == "LeftUpperArm" || boneName == "RightUpperArm") && invertFlags.suppressUpperArmTwist) {
+                q = Quat(q.x * UPPER_ARM_TWIST_DAMP, q.y * UPPER_ARM_TWIST_DAMP, q.z, q.w).normalized()
+            }
+
+            if (invertFlags.forearmForwardBias) {
+                when (boneName) {
+                    "LeftLowerArm" -> q = (q * LEFT_FOREARM_FORWARD_BIAS).normalized()
+                    "RightLowerArm" -> q = (q * RIGHT_FOREARM_FORWARD_BIAS).normalized()
+                }
+            }
+
             return q
         }
     }
